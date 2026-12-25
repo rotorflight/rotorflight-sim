@@ -15,12 +15,17 @@ Here the steps are paced to the wall clock. If the host cannot keep up, the flig
 slower than real time (shown in the page) instead of losing steps, so the firmware always
 sees the same physics.
 
-Only the Python standard library is used.
+Only the Python standard library is used. PyPy runs this about twice as fast as the usual
+Python, which is what keeps it in real time on a laptop that is busy with other things: if
+there is one in work/pypy or on the PATH, fly.py starts itself again on it.
 """
 
 import argparse
+import copy
+import ctypes
 import math
 import os
+import shutil
 import socket
 import struct
 import subprocess
@@ -91,17 +96,50 @@ def channels(axes, switches):
             2000 if arm else 1000, 1000 if acro else 2000, 2000 if rescue else 1000)
 
 
+def find_pypy():
+    exe = 'pypy3.exe' if os.name == 'nt' else os.path.join('bin', 'pypy3')
+    local = os.path.join(WORK, 'pypy', exe)
+    return local if os.path.isfile(local) else shutil.which('pypy3')
+
+
+def use_pypy():
+    """Start again on PyPy, if there is one and this is not it already."""
+    pypy = None if sys.implementation.name == 'pypy' else find_pypy()
+    if not pypy:
+        return
+    command = [os.path.abspath(pypy), '-u', os.path.abspath(__file__), *sys.argv[1:]]
+    if os.name != 'nt':
+        sys.stdout.flush()
+        os.execv(command[0], command)
+    # Windows has no exec: wait for it. Ctrl-C reaches both, the other one cleans up.
+    child = subprocess.Popen(command)
+    while True:
+        try:
+            sys.exit(child.wait())
+        except KeyboardInterrupt:
+            pass
+
+
+class PowerThrottling(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_uint32) for name in ('version', 'control', 'state')]
+
+
 def raise_priority(proc=None):
-    """Windows: "above normal" for this process or proc. The two hand over to each other 4000
-    times a second, and each hand-over waits its turn on a busy computer. Elsewhere raising
-    it takes root: left alone."""
-    if os.name == 'nt':
-        import ctypes
-        kernel = ctypes.WinDLL('kernel32')
-        kernel.GetCurrentProcess.restype = ctypes.c_void_p
-        kernel.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
-        handle = int(proc._handle) if proc else kernel.GetCurrentProcess()
-        kernel.SetPriorityClass(handle, 0x8000)
+    """Windows: high priority and full processor speed for this process or proc. The two hand
+    over to each other 4000 times a second; on a busy computer every hand-over would wait its
+    turn, and Windows saves power on programs without a window. Both sleep whenever they are
+    ahead of the clock. Elsewhere raising the priority takes root: left alone."""
+    if os.name != 'nt':
+        return
+    kernel = ctypes.WinDLL('kernel32')
+    kernel.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    kernel.SetProcessInformation.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+    handle = int(proc._handle) if proc else kernel.GetCurrentProcess()
+    # with few cores "above normal" only, or the browser would not get its turn
+    kernel.SetPriorityClass(handle, 0x80 if (os.cpu_count() or 1) >= 4 else 0x8000)
+    full_speed = PowerThrottling(1, 1, 0)            # execution speed: not throttled
+    kernel.SetProcessInformation(handle, 4, ctypes.byref(full_speed), ctypes.sizeof(full_speed))
 
 
 class MspStream:
@@ -396,6 +434,21 @@ class Simulator:
         }
 
 
+def warm_up(heli):
+    """PyPy compiles what runs often, and is slow until it has: fly a copy of the heli through
+    spool-up, take-off and stick movements, twice, while the firmware boots. A generator, so
+    the page gets its states in between."""
+    for _ in range(2):
+        h = copy.deepcopy(heli)
+        for i in range(int(8.0 / DT)):
+            t = i * DT
+            fly_about = t > 4.0
+            h.step(DT, min(0.62, 0.2 * t), *((0.06 * math.sin(3 * t), 0.06 * math.sin(2 * t), 0.17, 1.2 * h.coll_hover)
+                                             if fly_about else (0.0, 0.0, 0.0, 0.0)))
+            if i % 200 == 0:
+                yield
+
+
 def fly(sim, gui, seconds=None):
     """The real-time loop, until Ctrl-C (or for `seconds` of wall time)."""
     fw = sim.fw
@@ -405,6 +458,9 @@ def fly(sim, gui, seconds=None):
     paused_by_user = False
     speed, mark_wall, mark_n = 1.0, start, 0
     fw.boot()
+    if sys.implementation.name == 'pypy':
+        for _ in warm_up(sim.heli):
+            gui.publish(sim.state('boot', speed, True))
     while seconds is None or time.perf_counter() - start < seconds:
         for name, value in gui.take_commands():
             if name == 'reset':
@@ -485,6 +541,7 @@ def page_config(name, setup, heli, rpm):
         'blades': 3 if name == 'stratos200' else 2, 'gear': heli.gear,
         # behind the heli (tail-in), further away for a bigger one
         'pilot': {'along': -(3.0 + 7.0 * size), 'side': 0.0},
+        'pypy': sys.implementation.name == 'pypy',
         'windLevels': list(WINDS), 'configurator': 'tcp://127.0.0.1:%d' % hb.uart_port(2),
     }
 
@@ -504,9 +561,12 @@ def main():
     ap.add_argument('--dir', metavar='DIR', help='run directory with the configuration (default work/<heli>)')
     ap.add_argument('--fresh', action='store_true', help='throw the stored configuration away and start over')
     ap.add_argument('--port', type=int, default=DEFAULT_PORT + hb.PORT_OFFSET, help='of the page (%(default)s)')
+    ap.add_argument('--no-pypy', action='store_true', help='stay on this Python even if there is a PyPy')
     ap.add_argument('--no-browser', action='store_true', help='do not open the page')
     ap.add_argument('--seconds', type=float, help=argparse.SUPPRESS)          # for the tests
     a = ap.parse_args()
+    if not a.no_pypy:
+        use_pypy()
 
     setup = HELIS.get(a.heli)
     if setup is None:

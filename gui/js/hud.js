@@ -23,6 +23,7 @@ export class Hud {
   describe(config) {
     this.config = config;
     $("heli-name").textContent = config.name;
+    this.hint = config.pypy ? "" : ". It runs twice as fast with PyPy, see heli/README.md";
   }
 
   buildWind(levels, onSelect) {
@@ -54,7 +55,7 @@ export class Hud {
     if (state.paused) return this.setStatus("wait", "Paused (P)");
     if (state.disarmFirst && input.switches.arm) return this.setStatus("wait", "Turn the arm switch off, then on again");
     if (state.armed) {
-      const slow = state.speed < 0.95 ? ` – slow motion: this computer only manages ${Math.round(100 * state.speed)} % of real time` : "";
+      const slow = state.speed < 0.95 ? ` – slow motion: this computer only manages ${Math.round(100 * state.speed)} % of real time${this.hint}` : "";
       const motor = ["motor off: 2 starts it", "throttle hold (autorotation)", "motor on"][input.switches.motor];
       return this.setStatus(slow ? "wait" : "ok", `Armed, ${motor}${slow}`);
     }

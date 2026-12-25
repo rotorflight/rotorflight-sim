@@ -218,8 +218,12 @@ flight; what it saves stays in `work/<heli>/` for the next flight (`--fresh` sta
 - The fitted models are derivatives around the hover: good for tuning close to it, less so
   for fast forward flight. No model has been checked against logs of 3D flight.
 - The computer has to manage 4000 firmware cycles a second beside the browser. If it cannot
-  (a laptop on battery), the flight runs in slow motion and the page says so; the physics
-  stay the same.
+  (a laptop on battery, a build in the background), the flight runs in slow motion and the
+  page says so; the physics stay the same.
+- **Use [PyPy](https://pypy.org/download.html)**, it is about twice as fast: about 2.1 times
+  real time instead of 1.1 on a 4-core laptop (i7-1165G7) with the page open. Unpack it as
+  `work/pypy` or put `pypy3` on the PATH; `fly.py` starts itself again on it. The physics are
+  the same to the last bit.
 
 `tests/fly_check.py <rotorflight_SITL.elf>` flies it end to end, without a browser.
 
