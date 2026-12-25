@@ -9,6 +9,8 @@ library is used.
 |---|---|
 | `heli_model.py` | the model. `Heli`: a Blade 360 (derivatives from ArduPilot's `SIM_Helicopter`, after Walker & Tischler, VFS 2021). `Fitted`: a heli from fitted numbers alone (rate gain, flap stiffness and time constant per axis, rotor and thrust laws, tail), the base of the presets and of trained helis |
 | `presets/` | the fitted presets as parameter files on `Fitted`: `stratos200` (200 size, direct drive, motorized tail, from its blackbox logs) and `m7r` (OMP M7R, 700 class, servo tail, 12S, from one sport flight); their `notes` say how each number was found |
+| `physical.py` | `PhysicalHeli`: a flybarless heli computed from physical data instead of fitted - parts, blades, hub, drive and pack from `airframes/<name>.json` (`fbl700`: a generic 700, 12S); its docstring lists what is and is not modelled |
+| `fly.py`, `gui_server.py` | the flight simulator: the SITL and a model in real time, flown by hand from the page in `../gui/` |
 | `heli_bridge.py` | starts the SITL, configures it over the CLI, runs the lockstep loop, flies a scripted flight or replays recorded sticks |
 | `swash.py` | inverse swash mixing: servo pulses back to roll/pitch/collective, from the servo and mixer configuration read over MSP, so the model feels servo travel, speed limits and the cyclic ring |
 | `esc.py` | HobbyWing V4 telemetry from the model on UART3 (`--esc hw4`) |
@@ -29,7 +31,7 @@ python3 heli/heli_bridge.py <rotorflight_SITL.elf> --model stratos200 \
 python3 heli/heli_bridge.py <rotorflight_SITL.elf> --replay-case heli/replays/m7r_cruise --check
 ```
 
-`--model` takes a preset (`blade360`, `stratos200`, `m7r`), a trained heli by name (its
+`--model` takes a preset (`blade360`, `stratos200`, `m7r`, `fbl700`), a trained heli by name (its
 `../fitting/helis/<heli>/model.json`, written by `../fitting/scripts/train.py` - see
 `../fitting/README.md`, Training) or a JSON parameter file that starts from one:
 
@@ -194,6 +196,32 @@ on every touchdown without saying so.
 `--replay` takes a recorded flight's sticks (`t,roll,pitch,yaw,coll,thr` in rcCommand
 units) and `--bbl` keeps the SITL's own blackbox, so a replay can be compared with the
 real flight log it came from.
+
+### Fly by hand
+
+```sh
+python3 heli/fly.py <rotorflight_SITL.elf>                    # the FBL 700
+python3 heli/fly.py <rotorflight_SITL.elf> --heli stratos200 --wind light
+```
+
+opens `http://127.0.0.1:5780/`. Connect a radio on USB (joystick mode) and assign its sticks
+and switches once with **Radio**, or use the keyboard: `W`/`S` collective, `A`/`D` yaw,
+arrows cyclic, `1` arm, `2` motor, `3` throttle hold (autorotation), `4` angle/acro, `Space`
+rescue, `R` reset, `V` view (pilot, chase, inspect: drag and wheel), `K` canopy.
+
+The firmware is the real one. The Configurator connects to `tcp://127.0.0.1:5762` during the
+flight; what it saves stays in `work/<heli>/` for the next flight (`--fresh` starts over).
+
+- `fbl700` is the physical model. The page draws it from the same airframe file, and its
+  servos, swashplate, links, blades and tail move with the firmware's outputs. The other
+  helis are the fitted models; the page draws them as the FBL 700 at their size.
+- The fitted models are derivatives around the hover: good for tuning close to it, less so
+  for fast forward flight. No model has been checked against logs of 3D flight.
+- The computer has to manage 4000 firmware cycles a second beside the browser. If it cannot
+  (a laptop on battery), the flight runs in slow motion and the page says so; the physics
+  stay the same.
+
+`tests/fly_check.py <rotorflight_SITL.elf>` flies it end to end, without a browser.
 
 ### Replay cases
 
