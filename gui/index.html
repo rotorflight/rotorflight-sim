@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rotorflight Simulator</title>
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three/three.module.js" } }
+  </script>
+  <script type="module" src="js/main.js"></script>
+</head>
+<body>
+  <canvas id="view" aria-label="Flying field"></canvas>
+
+  <div id="hud">
+    <div id="top">
+    <div id="status" class="panel" role="status">
+      <span id="dot"></span><span id="status-text">Connecting to the simulator…</span>
+    </div>
+
+    <div id="controls" class="panel">
+      <button id="reset" title="Back to the start point with a full battery (R)">Reset <kbd>R</kbd></button>
+      <button id="pause" title="Pause (P)">Pause <kbd>P</kbd></button>
+      <button id="camera" title="Pilot, chase, or a close look: drag to turn, wheel to move (V)">View: pilot <kbd>V</kbd></button>
+      <button id="canopy" title="Canopy on or off (K)" aria-pressed="true">Canopy <kbd>K</kbd></button>
+      <button id="zoom" title="Zoom in on a distant heli (Z)" aria-pressed="true">Auto-zoom <kbd>Z</kbd></button>
+      <button id="sound" title="Sound (M)" aria-pressed="false">Sound <kbd>M</kbd></button>
+      <span id="wind" role="group" aria-label="Wind"></span>
+      <button id="radio" title="Radio setup (C)">Radio <kbd>C</kbd></button>
+      <button id="fullscreen" title="Fullscreen (F)">Fullscreen <kbd>F</kbd></button>
+      <button id="hide" title="Hide or show this overlay (H)">Hide <kbd>H</kbd></button>
+    </div>
+    </div>
+
+    <div id="flight" class="panel">
+      <canvas id="horizon" width="144" height="144" aria-label="Attitude"></canvas>
+      <dl>
+        <div><dt>Headspeed</dt><dd><b id="v-rpm">–</b> rpm</dd></div>
+        <div><dt>Height</dt><dd><b id="v-height">–</b> m</dd></div>
+        <div><dt>Speed</dt><dd><b id="v-speed">–</b> m/s</dd></div>
+        <div><dt>Climb</dt><dd><b id="v-climb">–</b> m/s</dd></div>
+        <div><dt>Distance</dt><dd><b id="v-distance">–</b> m</dd></div>
+        <div><dt>Collective</dt><dd><b id="v-collective">–</b> %</dd></div>
+        <div><dt>Throttle</dt><dd><b id="v-throttle">–</b> %</dd></div>
+        <div><dt>Current</dt><dd><b id="v-current">–</b> A</dd></div>
+        <div><dt>Battery</dt><dd><b id="v-battery">–</b> <span id="v-volts"></span></dd></div>
+        <div><dt>Load</dt><dd><b id="v-load">–</b> g</dd></div>
+        <div><dt>Wind</dt><dd><b id="v-wind">–</b> m/s</dd></div>
+        <div><dt>Heli</dt><dd id="heli-name">–</dd></div>
+      </dl>
+    </div>
+
+    <div id="pilot" class="panel">
+      <canvas id="sticks" width="300" height="140" aria-label="Sticks"></canvas>
+      <div id="switches">
+        <button id="arm" aria-pressed="false">Arm <kbd>1</kbd></button>
+        <button id="motor" aria-pressed="false">Motor <kbd>2</kbd></button>
+        <button id="hold" aria-pressed="false" title="Throttle hold: the motor idles, the heli autorotates">Hold <kbd>3</kbd></button>
+        <button id="acro" aria-pressed="false" title="Angle levels itself, acro is the rate mode helis are flown in">Mode: angle <kbd>4</kbd></button>
+        <button id="rescue" aria-pressed="false" title="Rescue while held">Rescue <kbd>Space</kbd></button>
+      </div>
+      <p id="keys">Collective <kbd>W</kbd><kbd>S</kbd> &nbsp; Yaw <kbd>A</kbd><kbd>D</kbd> &nbsp; Cyclic <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd></p>
+    </div>
+
+    <div id="toast" role="status"></div>
+  </div>
+
+  <section id="setup" class="panel" aria-label="Radio setup" hidden>
+    <h2>Radio setup</h2>
+    <p id="device">No radio or gamepad found. Connect it on USB (joystick mode) and move a stick.</p>
+    <div id="bindings"></div>
+    <p id="ask" role="status"></p>
+    <button id="radio-close">Close</button>
+  </section>
+
+  <div id="fatal" hidden></div>
+</body>
+</html>

@@ -57,7 +57,11 @@ class Trim(unittest.TestCase):
                 self.assertLess(abs(h.vel[2]), 0.3, h.vel)
 
     def test_attitude_stays_level_without_input(self):
+        """The fitted models take the pilot's trim out. The physical one needs it, as a real
+        heli does: tests/test_physical.py."""
         for name, cls in MODELS.items():
+            if hasattr(cls, 'mass'):
+                continue
             with self.subTest(model=name):
                 h = airborne(cls())
                 hold_rpm(h, 8000, DT, (0.5, 0, 0, 0, -G / h.Zcol))

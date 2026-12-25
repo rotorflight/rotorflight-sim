@@ -19,6 +19,7 @@ Only the Python standard library is used.
 
 import math
 import struct
+from operator import mul
 
 MSP_MIXER_CONFIG = 42
 MSP_SERVO_CONFIGURATIONS = 120
@@ -71,6 +72,12 @@ class Swash:
         self.matrix = SWASH_MATRIX[self.swash_type]
         # 90L/90V have no collective servo: two unknowns only
         self.cols = 3 if self.swash_type in (SWASH_THRU, SWASH_120, SWASH_135, SWASH_140) else 2
+        # the least-squares solution is linear in the servo positions and the matrix is fixed:
+        # solved once per unit position here, decode() runs every gyro cycle
+        rows = [row[:self.cols] for row in self.matrix]
+        n = len(rows)
+        unit = [solve(rows, [float(i == j) for i in range(n)]) for j in range(n)]
+        self.inverse = [[unit[j][k] for j in range(n)] for k in range(self.cols)]
 
     @classmethod
     def from_msp(cls, request):
@@ -108,8 +115,7 @@ class Swash:
         """servo_us: the output packet's servo[] -> (roll, pitch, yaw, collective) mixer inputs."""
         n = len(self.matrix)
         pos = [self.servo_pos(i, servo_us[i]) for i in range(n)]
-        a = [row[:self.cols] for row in self.matrix]
-        x = solve(a, pos)
+        x = [sum(map(mul, row, pos)) for row in self.inverse]
         sr, sp = x[0] - self.trim[0], x[1] - self.trim[1]
         sc = (x[2] - self.trim[2]) if self.cols == 3 else 0.0
         # undo mixerCollectiveScale(): SC_out = SC * (1 + beta * (SR^2 + SP^2)); same sign as SC

@@ -1,0 +1,59 @@
+{
+ "description": "Generic 700-class electric flybarless helicopter, 12S, belt-free torque-tube tail",
+ "notes": [
+  "One description for the physics (heli/physical.py) and the 3D model (gui/js/fbl.js).",
+  "Coordinates in m: x forward of the main shaft, y right, z up from the ground under the skids.",
+  "parts: mass (kg), centre, size (box along x, y, z). Mass, centre of gravity and inertias are",
+  "computed from them. Values are typical of the class (weighed parts and drawings of common",
+  "700s), not one manufacturer's heli; the blades' and the hub's are listed on their own.",
+  "hub_spring (N m/rad per blade, the head's rubber dampers) is the one number without a drawing:",
+  "120 puts the flap/body stiffness at 2940 (roll) and 345 (pitch) 1/s^2. The logs of three 700s",
+  "gave 1230-9600 and 376-1260 (fitting/helis/{omp_m7r,stratos700,nimbus}/flap.json): roll is",
+  "inside, pitch 8 % below the softest."
+ ],
+ "main_rotor": {
+  "blades": 2, "radius": 0.79, "root": 0.115, "chord": 0.062, "blade_mass": 0.182, "hub_z": 0.372,
+  "airfoil": {"lift_slope": 5.7, "cl_max": 1.15, "cd0": 0.0105, "cd2": 0.9},
+  "hub_spring": 120.0, "hinge_offset": 0.0, "flap_damping": 0.02,
+  "collective_deg": 12.0, "cyclic_deg": 12.0
+ },
+ "tail_rotor": {
+  "blades": 2, "radius": 0.142, "root": 0.03, "chord": 0.029, "x": -0.955, "y": -0.045, "z": 0.196,
+  "ratio": 4.9, "lift_slope": 5.0, "ct_sigma_max": 0.14, "cd0": 0.014, "pitch_deg": 24.0
+ },
+ "drive": {
+  "gear_ratio": 8.75, "main_teeth": 105, "pinion_teeth": 12, "motor_kv": 560, "motor_resistance": 0.012,
+  "no_load_current": 2.6, "motor_poles": 10, "motor_inertia": 4.0e-5, "gear_efficiency": 0.96, "esc_tau": 0.02
+ },
+ "battery": {"cells": 12, "capacity_ah": 5.0, "resistance": 0.024},
+ "aero": {
+  "drag_area": [0.022, 0.085, 0.060], "pressure_centre": [-0.09, 0.0, 0.20],
+  "fin": {"x": -0.955, "z": 0.17, "area": 0.011, "lift_slope": 2.6}
+ },
+ "skids": {"x": [0.155, -0.145], "y": 0.112},
+ "nominal_rpm": 1800,
+ "parts": [
+  {"name": "battery",        "mass": 1.480, "at": [ 0.134,  0.000,  0.125], "size": [0.300, 0.056, 0.092]},
+  {"name": "motor",          "mass": 0.545, "at": [ 0.078,  0.000,  0.243], "size": [0.054, 0.054, 0.062]},
+  {"name": "esc",            "mass": 0.150, "at": [ 0.205, 0.000, 0.212], "size": [0.090, 0.048, 0.034]},
+  {"name": "frame",          "mass": 0.520, "at": [ 0.010, 0.000, 0.178], "size": [0.270, 0.062, 0.170]},
+  {"name": "main gear",      "mass": 0.165, "at": [ 0.000,  0.000,  0.186], "size": [ 0.140,  0.140,  0.012]},
+  {"name": "main shaft",     "mass": 0.105, "at": [ 0.000, 0.000, 0.265], "size": [0.012, 0.012, 0.225]},
+  {"name": "rotor head",     "mass": 0.340, "at": [ 0.000, 0.000, 0.372], "size": [0.050, 0.200, 0.040]},
+  {"name": "swashplate",     "mass": 0.062, "at": [ 0.000, 0.000, 0.300], "size": [0.080, 0.080, 0.020]},
+  {"name": "servo rear",     "mass": 0.080, "at": [-0.055, -0.002,  0.236], "size": [ 0.018,  0.027,  0.036]},
+  {"name": "servo right",    "mass": 0.080, "at": [ 0.036,  0.017,  0.236], "size": [ 0.018,  0.027,  0.036]},
+  {"name": "servo left",     "mass": 0.080, "at": [ 0.036, -0.017,  0.236], "size": [ 0.018,  0.027,  0.036]},
+  {"name": "tail servo",     "mass": 0.072, "at": [-0.105,  0.000,  0.150], "size": [ 0.036,  0.027,  0.018]},
+  {"name": "flybarless unit","mass": 0.045, "at": [-0.070, 0.000, 0.118], "size": [0.050, 0.030, 0.014]},
+  {"name": "wiring, screws", "mass": 0.200, "at": [ 0.060, 0.000, 0.180], "size": [0.250, 0.060, 0.100]},
+  {"name": "canopy",         "mass": 0.185, "at": [ 0.175, 0.000, 0.205], "size": [0.470, 0.150, 0.220]},
+  {"name": "landing gear",   "mass": 0.130, "at": [ 0.000, 0.000, 0.040], "size": [0.330, 0.220, 0.080]},
+  {"name": "tail boom",      "mass": 0.140, "at": [-0.510, 0.000, 0.196], "size": [0.850, 0.028, 0.028]},
+  {"name": "torque tube",    "mass": 0.065, "at": [-0.510, 0.000, 0.196], "size": [0.820, 0.012, 0.012]},
+  {"name": "boom struts",    "mass": 0.050, "at": [-0.360, 0.000, 0.150], "size": [0.500, 0.040, 0.080]},
+  {"name": "tail case",      "mass": 0.095, "at": [-0.955, 0.000, 0.196], "size": [0.050, 0.050, 0.040]},
+  {"name": "tail rotor",     "mass": 0.080, "at": [-0.955,-0.045, 0.196], "size": [0.142, 0.020, 0.142]},
+  {"name": "tail fin",       "mass": 0.038, "at": [-0.965, 0.010, 0.165], "size": [0.070, 0.002, 0.260]}
+ ]
+}
