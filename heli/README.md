@@ -9,8 +9,8 @@ library is used.
 |---|---|
 | `heli_model.py` | the model. `Heli`: a Blade 360 (derivatives from ArduPilot's `SIM_Helicopter`, after Walker & Tischler, VFS 2021). `Fitted`: a heli from fitted numbers alone (rate gain, flap stiffness and time constant per axis, rotor and thrust laws, tail), the base of the presets and of trained helis |
 | `presets/` | the fitted presets as parameter files on `Fitted`: `stratos200` (200 size, direct drive, motorized tail, from its blackbox logs) and `m7r` (OMP M7R, 700 class, servo tail, 12S, from one sport flight); their `notes` say how each number was found |
-| `physical.py` | `PhysicalHeli`: a flybarless heli computed from physical data instead of fitted - parts, blades, hub, drive and pack from `airframes/<name>.json` (`fbl700`: a generic 700, 12S); its docstring lists what is and is not modelled |
-| `fly.py`, `gui_server.py` | the flight simulator: the SITL and a model in real time, flown by hand from the page in `../gui/` |
+| `physical.py` | `PhysicalHeli`: a flybarless heli computed from physical data instead of fitted - parts, blades, hub, drive and pack from `airframes/<name>.json` (`fbl700`: a generic 700, 12S; `fbl500`: a generic 500, 6S); its docstring lists what is and is not modelled |
+| `fly.py`, `gui_server.py`, `web_configurator.py` | the flight simulator: the SITL and a model in real time, flown by hand from the page in `../gui/`, and the Configurator beside it |
 | `heli_bridge.py` | starts the SITL, configures it over the CLI, runs the lockstep loop, flies a scripted flight or replays recorded sticks |
 | `swash.py` | inverse swash mixing: servo pulses back to roll/pitch/collective, from the servo and mixer configuration read over MSP, so the model feels servo travel, speed limits and the cyclic ring |
 | `esc.py` | HobbyWing V4 telemetry from the model on UART3 (`--esc hw4`) |
@@ -31,7 +31,7 @@ python3 heli/heli_bridge.py <rotorflight_SITL.elf> --model stratos200 \
 python3 heli/heli_bridge.py <rotorflight_SITL.elf> --replay-case heli/replays/m7r_cruise --check
 ```
 
-`--model` takes a preset (`blade360`, `stratos200`, `m7r`, `fbl700`), a trained heli by name (its
+`--model` takes a preset (`blade360`, `stratos200`, `m7r`, `fbl700`, `fbl500`), a trained heli by name (its
 `../fitting/helis/<heli>/model.json`, written by `../fitting/scripts/train.py` - see
 `../fitting/README.md`, Training) or a JSON parameter file that starts from one:
 
@@ -204,17 +204,37 @@ python3 heli/fly.py <rotorflight_SITL.elf>                    # the FBL 700
 python3 heli/fly.py <rotorflight_SITL.elf> --heli stratos200 --wind light
 ```
 
-opens `http://127.0.0.1:5780/`. Connect a radio on USB (joystick mode) and assign its sticks
-and switches once with **Radio**, or use the keyboard: `W`/`S` collective, `A`/`D` yaw,
-arrows cyclic, `1` arm, `2` motor, `3` throttle hold (autorotation), `4` angle/acro, `Space`
-rescue, `R` reset, `V` view (pilot, chase, inspect: drag and wheel), `K` canopy.
+opens `http://127.0.0.1:5780/`.
 
-The firmware is the real one. The Configurator connects to `tcp://127.0.0.1:5762` during the
-flight; what it saves stays in `work/<heli>/` for the next flight (`--fresh` starts over).
+- **Heli** changes between the three sizes: the Stratos 200 (fitted from its logs, with its own
+  tune), the FBL 500 (computed, on the firmware's default gains) and the FBL 700 (computed, on
+  the M7R's gains). `--heli` also takes the other presets, trained helis and parameter files.
+- **Configurator** opens the Rotorflight Configurator in a tab of its own, connected to the
+  flight controller of the heli. The firmware is the real one: what is saved there, with
+  "Save and Reboot" as on the bench, stays with this heli in `work/<heli>/` until **Restore
+  original settings** (or `--fresh`).
+- **Controller** sets up a radio on USB (joystick mode) or a gamepad: step by step (it finds the
+  sticks and switches and calibrates their travel) or every control on its own, with direction,
+  deadband and stick mode 1-4. It is kept in the browser, per device. While it is being set up
+  the heli gets no sticks, and in the air the clock stops.
+- The keyboard: `W`/`S` collective, `A`/`D` yaw, arrows cyclic, `1` arm, `2` motor, `3` throttle
+  hold (autorotation), `4` angle/acro, `Space` rescue, `R` reset, `V` view (pilot, chase,
+  inspect: drag and wheel), `K` canopy.
 
-- `fbl700` is the physical model. The page draws it from the same airframe file, and its
-  servos, swashplate, links, blades and tail move with the firmware's outputs. The other
-  helis are the fitted models; the page draws them as the FBL 700 at their size.
+More about them:
+
+- The Configurator is its official web build of the master branch, which goes with the
+  firmware's (`--configurator URL` for another one). `web_configurator.py` fetches it from
+  cfg.rotorflight.org when it is first opened, keeps it in `work/configurator/` for use without
+  internet, and puts the SITL in the place of the browser's serial port. An installed
+  Configurator connects to `tcp://127.0.0.1:5762`, one at a time, if it supports the firmware:
+  2.3 does not support 4.7.
+- `fbl700` and `fbl500` are physical models. The page draws them from the same airframe files,
+  and their servos, swashplate, links, blades and tail move with the firmware's outputs. The
+  Stratos 200 has an airframe file for the drawing only; the other fitted helis are drawn as
+  the one of these that is closest, at their size.
+- The FBL 500 is put together from values typical of its class, on the 700's layout. It has not
+  been checked against logs of a 500.
 - The fitted models are derivatives around the hover: good for tuning close to it, less so
   for fast forward flight. No model has been checked against logs of 3D flight.
 - The computer has to manage 4000 firmware cycles a second beside the browser. If it cannot

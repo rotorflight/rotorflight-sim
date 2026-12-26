@@ -771,8 +771,9 @@ from physical import PhysicalHeli  # noqa: E402
 
 BASES = {'physical': PhysicalHeli}
 Fbl700 = preset('fbl700', 'Fbl700', PhysicalHeli)
+Fbl500 = preset('fbl500', 'Fbl500', PhysicalHeli)
 
-MODELS = {'blade360': Heli, 'stratos200': Stratos200, 'm7r': M7R, 'fbl700': Fbl700}
+MODELS = {'blade360': Heli, 'stratos200': Stratos200, 'm7r': M7R, 'fbl700': Fbl700, 'fbl500': Fbl500}
 BASES.update(MODELS, fitted=Fitted)
 
 

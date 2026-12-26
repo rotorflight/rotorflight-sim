@@ -5,13 +5,18 @@ import { Field } from "./field.js";
 import { Hud } from "./hud.js";
 import { Input } from "./input.js";
 import { SimLink } from "./link.js";
-import { RadioSetup } from "./setup.js";
+import { Panels, showBench, showHelis } from "./panels.js";
+import { ControllerSetup } from "./setup.js";
 import { Sound } from "./sound.js";
 
 const hud = new Hud();
 const link = new SimLink();
 const input = new Input();
 const sound = new Sound();
+const askAgain = (button) => {
+  delete button.dataset.sure;
+  button.textContent = "Restore original settings";
+};
 const seconds = () => performance.now() / 1000;
 
 async function configWhenReady() {
@@ -33,26 +38,32 @@ function createRenderer(canvas) {
   return renderer;
 }
 
-function bindControls(cameras, setup, heli) {
+// flown.heli is the 3D model of the moment: another one takes its place when the heli changes.
+function bindControls(cameras, panels, flown) {
   const flip = (name) => {
     if (!input.toggle(name)) hud.toast("That switch is on your radio");
   };
+  const tell = async (command, value) => {
+    const ok = await link.send(command, value);
+    if (!ok) hud.toast("No connection to the simulator");
+    return ok;
+  };
+  input.onReset = () => tell("reset");
   const actions = {
     arm: () => flip("arm"),
     motor: () => flip("motor"),
     hold: () => { if (!input.hold()) hud.toast("That switch is on your radio"); },
     acro: () => flip("acro"),
-    reset: async () => {
-      if (!await link.send("reset")) hud.toast("Reset failed: no connection to the simulator");
-    },
+    reset: () => tell("reset"),
     pause: () => link.send("pause"),
     camera: () => {
       cameras.toggleMode();
       hud.setButton("camera", { label: `View: ${cameras.mode}` });
     },
     canopy: () => {
-      heli.canopy.visible = !heli.canopy.visible;
-      hud.setButton("canopy", { pressed: heli.canopy.visible });
+      flown.canopy = !flown.canopy;
+      flown.heli.canopy.visible = flown.canopy;
+      hud.setButton("canopy", { pressed: flown.canopy });
     },
     zoom: () => {
       cameras.autoZoom = !cameras.autoZoom;
@@ -60,7 +71,19 @@ function bindControls(cameras, setup, heli) {
     },
     sound: async () => hud.setButton("sound", { pressed: await sound.toggle() }),
     fullscreen: () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()),
-    radio: () => setup.toggle(),
+    radio: () => panels.toggle("radio"),
+    helis: () => panels.toggle("helis"),
+    bench: () => panels.toggle("bench"),
+    defaults: async () => {           // asks by its label: the second press does it
+      const button = document.getElementById("defaults");
+      if (button.dataset.sure) {
+        askAgain(button);
+        if (await tell("defaults")) panels.toggle("bench");
+        return;
+      }
+      button.dataset.sure = "yes";
+      button.textContent = "Press again to throw away all changes";
+    },
     hide: () => {
       if (document.body.classList.toggle("hidden-hud")) hud.toast("Press H to show the overlay again");
     },
@@ -84,7 +107,7 @@ function bindControls(cameras, setup, heli) {
     rescue.addEventListener(end, () => input.setSwitch("rescue", false));
   }
   window.addEventListener("keydown", (event) => {
-    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    if (event.ctrlKey || event.altKey || event.metaKey || event.target.closest?.(".dialog")) return;   // a panel's own keys
     const key = event.key.toLowerCase();
     if (key === " ") input.setSwitch("rescue", true);
     else if (!input.key(key, true)) {
@@ -111,20 +134,47 @@ async function main() {
   }
 
   const config = await configWhenReady();
-  document.title = `${config.name} – Rotorflight Simulator`;
   const scene = new THREE.Scene();
-  const field = new Field(scene, renderer.capabilities.getMaxAnisotropy(), config.radius);
-  const heli = new FblHeli(config);
-  scene.add(heli.object);
-  const cameras = new Cameras(config.pilot, config.radius, canvas);
-  const setup = new RadioSetup(input);
-  hud.describe(config);
-  hud.buildWind(config.windLevels, (level) => link.send("wind", level));
-  bindControls(cameras, setup, heli);
-  input.onDevice = (pad) => {
-    setup.show(pad);
-    hud.setDevice(pad);
+  const field = new Field(scene, renderer.capabilities.getMaxAnisotropy());
+  const cameras = new Cameras(canvas);
+  const setup = new ControllerSetup(input);
+  const panels = new Panels({
+    helis: { panel: "heli-panel" },
+    bench: { panel: "bench-panel", onClose: () => askAgain(document.getElementById("defaults")) },
+    radio: { panel: "controller", onClose: () => setup.closed() },
+  });
+  const flown = { config: null, heli: null, canopy: true, loading: null };
+
+  // The heli that the simulator flies: at the start, and whenever it changes to another one.
+  const show = (next) => {
+    flown.config = next;
+    if (flown.heli) {
+      scene.remove(flown.heli.object);
+      flown.heli.dispose();
+    }
+    flown.heli = new FblHeli(next);
+    flown.heli.canopy.visible = flown.canopy;
+    scene.add(flown.heli.object);
+    field.setHeli(next.radius);
+    cameras.setHeli(next.pilot, next.radius);
+    document.title = `${next.name} – Rotorflight Simulator`;
+    hud.describe(next);
+    showBench(next);
+    showHelis(next, async (id) => {
+      panels.toggle("helis");
+      if (id !== flown.config.heli && !await link.send("heli", id)) hud.toast("No connection to the simulator");
+    });
   };
+  const change = async () => {
+    try {
+      show(await link.loadConfig());
+    } catch { /* the simulator is gone for a moment: the next state asks again */ }
+    flown.loading = null;
+  };
+  show(config);
+  hud.buildWind(config.windLevels, (level) => link.send("wind", level));
+  bindControls(cameras, panels, flown);
+  input.onDevice = (pad) => hud.setDevice(pad);
 
   const resize = () => {
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
@@ -147,11 +197,17 @@ async function main() {
     last = now;
     const state = link.buffer.sample(now);
     if (!state) return;
+    if (state.heli !== flown.config.heli) {
+      flown.loading ??= change();
+      return;
+    }
+    const { heli, config } = flown;
 
     if (resets !== null && state.resets !== resets) {
       cameras.snap = true;
       input.allOff();
       if (state.why === "user") hud.toast("Back at the start");
+      if (state.why === "defaults") hud.toast("Original settings restored");
       if (state.why === "reboot") hud.toast("The flight controller rebooted in the air. Back at the start");
     }
     resets = state.resets;
@@ -162,7 +218,7 @@ async function main() {
     const position = heli.object.position;
     const [along, right, up] = state.vel;
     velocity.set(right, up, -along);
-    field.update(state, position, config.radius, dt);
+    field.update(state, position, dt);
     cameras.update(position, velocity, dt);
 
     toPilot.copy(cameras.camera.position).sub(position);

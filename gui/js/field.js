@@ -165,8 +165,7 @@ function runway(rand, anisotropy) {
 }
 
 // Where the heli starts: a mat on the runway with a ring to come back to.
-function helipad(anisotropy, radius) {
-  const size = Math.max(1.6, 3.2 * radius);
+function helipad(anisotropy) {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 512;
   const c = canvas.getContext("2d");
@@ -186,7 +185,7 @@ function helipad(anisotropy, radius) {
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = anisotropy;
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2),
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
     new THREE.MeshLambertMaterial({ map, depthTest: false, depthWrite: false }));
   mesh.receiveShadow = true;
   mesh.renderOrder = -3;
@@ -416,11 +415,12 @@ class Windsock {
 }
 
 export class Field {
-  constructor(scene, anisotropy, radius) {
+  constructor(scene, anisotropy) {
     const rand = random(20261222);
     scene.fog = new THREE.Fog(HORIZON, 250, 4600);
     this.windsock = new Windsock();
-    scene.add(sky(), ground(rand, anisotropy), runway(rand, anisotropy), helipad(anisotropy, radius), trees(rand), hills(), objects(rand), this.windsock.object);
+    this.helipad = helipad(anisotropy);
+    scene.add(sky(), ground(rand, anisotropy), runway(rand, anisotropy), this.helipad, trees(rand), hills(), objects(rand), this.windsock.object);
 
     scene.add(new THREE.HemisphereLight("#cfe4ff", "#66703f", 1.5));
     this.sun = new THREE.DirectionalLight("#fff1d8", 3.2);
@@ -433,9 +433,14 @@ export class Field {
     scene.add(this.sun, this.sun.target);
   }
 
-  update(state, position, radius, dt) {
+  setHeli(radius) {
+    this.radius = radius;
+    this.helipad.scale.setScalar(Math.max(1.6, 3.2 * radius));
+  }
+
+  update(state, position, dt) {
     this.windsock.update(state.wind, performance.now() / 1000, dt);
-    const reach = radius * 1.4;       // rotor and tail
+    const reach = this.radius * 1.4;       // rotor and tail
     const camera = this.sun.shadow.camera;
     camera.left = camera.bottom = -reach;
     camera.right = camera.top = reach;

@@ -49,16 +49,18 @@ class Pilot:
 class Body(unittest.TestCase):
 
     def test_mass_and_centre_of_gravity(self):
-        a = read_airframe('fbl700')
-        m, cg, (ixx, iyy, izz, _) = mass_properties(a)
-        blades = a['main_rotor']['blades'] * a['main_rotor']['blade_mass']
-        self.assertAlmostEqual(m, sum(p['mass'] for p in a['parts']) + blades, places=9)
-        self.assertTrue(4.5 < m < 5.6, m)                      # a 12S 700, ready to fly
-        self.assertLess(abs(cg[0]), 0.01)                      # balances at the main shaft
-        self.assertLess(abs(cg[1]), 0.002)
-        self.assertLess(ixx, izz)                              # long and slim
-        self.assertLess(izz, iyy)
-        self.assertLess(iyy, ixx + izz)                        # as for any solid body
+        for name, low, high in (('fbl700', 4.5, 5.6), ('fbl500', 1.9, 2.4)):       # ready to fly
+            with self.subTest(heli=name):
+                a = read_airframe(name)
+                m, cg, (ixx, iyy, izz, _) = mass_properties(a)
+                blades = a['main_rotor']['blades'] * a['main_rotor']['blade_mass']
+                self.assertAlmostEqual(m, sum(p['mass'] for p in a['parts']) + blades, places=9)
+                self.assertTrue(low < m < high, m)
+                self.assertLess(abs(cg[0]), 0.01)              # balances at the main shaft
+                self.assertLess(abs(cg[1]), 0.002)
+                self.assertLess(ixx, izz)                      # long and slim
+                self.assertLess(izz, iyy)
+                self.assertLess(iyy, ixx + izz)                # as for any solid body
 
     def test_box_inertia(self):
         """One box alone: the formula every table gives."""
@@ -70,13 +72,15 @@ class Body(unittest.TestCase):
             self.assertAlmostEqual(got, want, places=9)
 
     def test_rests_on_its_skids(self):
-        h = load_model('fbl700')
-        for _ in range(int(2 / DT)):
-            h.step(DT, 0, 0, 0, 0, 0)
-        r, p, _ = euler(h.q)
-        self.assertTrue(h.on_ground)
-        self.assertLess(max(abs(r), abs(p)), 1.0 * DEG)
-        self.assertLess(max(abs(v) for v in h.vel), 0.01)
+        for name in ('fbl700', 'fbl500'):
+            with self.subTest(heli=name):
+                h = load_model(name)
+                for _ in range(int(2 / DT)):
+                    h.step(DT, 0, 0, 0, 0, 0)
+                r, p, _ = euler(h.q)
+                self.assertTrue(h.on_ground)
+                self.assertLess(max(abs(r), abs(p)), 1.0 * DEG)
+                self.assertLess(max(abs(v) for v in h.vel), 0.01)
 
 
 class Rotor(unittest.TestCase):
@@ -109,11 +113,11 @@ class Rotor(unittest.TestCase):
         self.assertAlmostEqual(12 * h.coll_hover, 12 * -G / m7r.Zcol, delta=0.4)
 
     def test_rate_per_cyclic(self):
-        """Steady rate on 10 % cyclic: along the stick, with a 700's gain, settled in a
-        few tenths of a second."""
-        h = load_model('fbl700')
-        for axis in (0, 1):
-            with self.subTest(axis='roll pitch'.split()[axis]):
+        """Steady rate on 10 % cyclic: along the stick, with the gain such helis log, settled
+        in a few tenths of a second."""
+        for name, axis in (('fbl700', 0), ('fbl700', 1), ('fbl500', 0), ('fbl500', 1)):
+            with self.subTest(heli=name, axis='roll pitch'.split()[axis]):
+                h = load_model(name)
                 airborne(h)
                 stick = [0.0, 0.0]
                 means = []
@@ -137,6 +141,21 @@ class Rotor(unittest.TestCase):
         for _ in range(int(0.3 / DT)):
             h.step(DT, 0.6, 0, 0, 0, h.coll_hover)
         self.assertLess(h.rates[2], -1.0)
+
+
+class Size500(unittest.TestCase):
+
+    def test_hovers_within_its_drive(self):
+        """The 500 at its headspeed: hover pitch of its class, and a motor that has some left."""
+        h = load_model('fbl500')
+        self.assertTrue(2.5 < 12 * h.coll_hover < 5.0, 12 * h.coll_hover)
+        airborne(h)
+        pilot = Pilot(h)
+        for _ in range(int(3 / DT)):
+            pilot(h.coll_hover + 0.05 * h.vel[2])
+        self.assertAlmostEqual(h.rotor_rpm, 2300, delta=40)
+        self.assertTrue(180 < h.shaft_torque * h.w < 420, h.shaft_torque * h.w)
+        self.assertLess(pilot.motor, 0.85)
 
 
 class Flight(unittest.TestCase):

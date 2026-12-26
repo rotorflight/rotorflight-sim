@@ -11,6 +11,7 @@
   "gave 1230-9600 and 376-1260 (fitting/helis/{omp_m7r,stratos700,nimbus}/flap.json): roll is",
   "inside, pitch 8 % below the softest."
  ],
+ "shape": {"scale": 1.0, "label": "700", "colors": ["#ffd000", "#e23127", "#1f56b0"]},
  "main_rotor": {
   "blades": 2, "radius": 0.79, "root": 0.115, "chord": 0.062, "blade_mass": 0.182, "hub_z": 0.372,
   "airfoil": {"lift_slope": 5.7, "cl_max": 1.15, "cd0": 0.0105, "cd2": 0.9},

@@ -2,32 +2,37 @@
 // on the page. Read here and sent to the simulator over a WebSocket, about 100 times a second.
 //
 // Sticks are -1..1: roll + right, pitch + forward (nose down), yaw + nose right,
-// collective + up. Every stick and switch can be bound to any axis or button of the radio;
-// the binding is kept in this browser, per device.
+// collective + up. Every stick and switch can be bound to any axis or button of the
+// controller. Bindings, calibration, stick mode and deadband are kept in this browser, per
+// device; setup.js is the panel that changes them.
 
 const SEND_MS = 10;
 const REPLACED = 4000;           // the server's close code: another page has the sticks
-const STICKS = ["roll", "pitch", "yaw", "coll"];
-const SWITCHES = ["arm", "motor", "acro", "rescue"];
-const NAMES = {
+export const KEYBOARD = "keyboard";
+export const STICKS = ["roll", "pitch", "yaw", "coll"];
+export const SWITCHES = ["arm", "motor", "hold", "acro", "rescue", "reset"];
+const SENT = ["arm", "motor", "acro", "rescue"];
+export const NAMES = {
   roll: "Roll", pitch: "Pitch", yaw: "Yaw", coll: "Collective",
-  arm: "Arm", motor: "Motor", acro: "Acro mode", rescue: "Rescue",
+  arm: "Arm", motor: "Motor", hold: "Throttle hold", acro: "Acro mode", rescue: "Rescue", reset: "Reset",
 };
-const ASK = {
-  roll: "Move the roll stick to the right", pitch: "Move the pitch stick forward (nose down)",
-  yaw: "Move the yaw stick to the right", coll: "Move the collective stick up",
-  arm: "Flip the arm switch to armed", motor: "Flip the motor switch to on",
-  acro: "Flip the mode switch to acro", rescue: "Flip the rescue switch to on",
+
+// Which stick does what: [left sideways, left up, right sideways, right up]
+export const STICK_MODES = {
+  1: ["yaw", "pitch", "roll", "coll"], 2: ["yaw", "coll", "roll", "pitch"],
+  3: ["roll", "pitch", "yaw", "coll"], 4: ["roll", "coll", "yaw", "pitch"],
 };
 
 // kind: axis (sign: which way is positive), button (level: on while pressed, as a radio's
 // switches arrive) or toggle (a gamepad's push buttons).
-const STANDARD = {               // the browser's "standard" gamepad, mode 2
-  roll: { kind: "axis", index: 2, sign: 1 }, pitch: { kind: "axis", index: 3, sign: -1 },
-  yaw: { kind: "axis", index: 0, sign: 1 }, coll: { kind: "axis", index: 1, sign: -1 },
-  arm: { kind: "toggle", index: 9 }, motor: { kind: "toggle", index: 3 },
-  acro: { kind: "toggle", index: 2 }, rescue: { kind: "button", index: 5 },
-};
+function gamepadBindings(mode) {               // the browser's "standard" gamepad: up is negative
+  const sticks = STICK_MODES[mode].map((name, index) => [name, { kind: "axis", index, sign: index % 2 ? -1 : 1 }]);
+  return {
+    ...Object.fromEntries(sticks),
+    arm: { kind: "toggle", index: 9 }, motor: { kind: "toggle", index: 3 }, hold: { kind: "toggle", index: 1 },
+    acro: { kind: "toggle", index: 2 }, rescue: { kind: "button", index: 5 }, reset: { kind: "button", index: 8 },
+  };
+}
 const RADIO = {                  // a radio with AETR channel order; its switches need binding
   roll: { kind: "axis", index: 0, sign: 1 }, pitch: { kind: "axis", index: 1, sign: 1 },
   coll: { kind: "axis", index: 2, sign: 1 }, yaw: { kind: "axis", index: 3, sign: 1 },
@@ -40,50 +45,86 @@ const KEY_THROW = { roll: 0.3, pitch: 0.3, yaw: 0.4 };   // of full stick
 const KEY_RATE = 4;                                      // per second, out and back
 const KEY_COLL_RATE = 0.45;                              // per second; the collective stays put
 const COLL_REST = -0.3;                                  // low pitch on the ground
-const DEADBAND = 0.02;
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-const deadband = (v) => (Math.abs(v) < DEADBAND ? 0 : v);
+const isStandard = (pad) => pad.mapping === "standard";
 
-export function readBinding(binding, pad) {
-  if (binding.kind === "axis") return clamp((pad.axes[binding.index] ?? 0) * binding.sign, -1, 1);
-  return pad.buttons[binding.index]?.pressed ? 1 : -1;
+// Out of the deadband the stick starts from zero instead of jumping.
+export function deadband(v, band) {
+  return Math.abs(v) <= band ? 0 : Math.sign(v) * (Math.abs(v) - band) / (1 - band);
+}
+
+// A raw axis value over its calibrated travel: ends at -1 and 1, 0 where the stick rests.
+export function calibrated(v, range) {
+  if (!range) return clamp(v, -1, 1);
+  const [low, middle, high] = range;
+  return clamp(v < middle ? (v - middle) / (middle - low) : (v - middle) / (high - middle), -1, 1);
+}
+
+// -1..1 from a binding. Calibration is for sticks: a switch keeps its positions.
+export function readBinding(binding, pad, calibration = {}) {
+  if (binding.kind === "axis") return calibrated(pad.axes[binding.index] ?? 0, calibration[binding.index]) * binding.sign;
+  return (pad.buttons[binding.index]?.pressed ? 1 : -1) * (binding.sign ?? 1);
 }
 
 // A three-position switch for the motor: off, hold (autorotation), on.
 export const motorPosition = (v) => (v > 0.33 ? 2 : v > -0.33 ? 1 : 0);
 
-// Which control moved since `rest`, and which way; null while nothing did.
-export function movedControl(rest, pad, wantStick) {
+// Which control moved since `rest`, and which way; null while nothing did. `taken`: bindings
+// of controls that can't be it.
+export function movedControl(rest, pad, wantStick, taken = []) {
+  const free = (axis, index) => !taken.some((b) => (b.kind === "axis") === axis && b.index === index);
   let best = null;
   pad.axes.forEach((v, index) => {
     const change = v - (rest.axes[index] ?? 0);
-    if (Math.abs(change) > 0.6 && (!best || Math.abs(change) > Math.abs(best.change))) {
+    if (!free(true, index)) return;
+    if (Math.abs(change) > 0.5 && (!best || Math.abs(change) > Math.abs(best.change))) {
       best = { change, binding: { kind: "axis", index, sign: Math.sign(change) } };
     }
   });
   if (best) return best.binding;
   if (wantStick) return null;
-  const index = pad.buttons.findIndex((b, i) => b.pressed !== (rest.buttons[i] ?? false));
+  const index = pad.buttons.findIndex((b, i) => free(false, i) && b.pressed !== (rest.buttons[i] ?? false));
   if (index < 0) return null;
-  return { kind: pad.mapping === "standard" ? "toggle" : "button", index };
+  return isStandard(pad) ? { kind: "toggle", index } : { kind: "button", index, sign: pad.buttons[index].pressed ? 1 : -1 };
 }
 
 export const snapshot = (pad) => ({ axes: [...pad.axes], buttons: pad.buttons.map((b) => b.pressed) });
+
+// What is stored for a device, or its defaults. Before there was a calibration only the
+// bindings were stored, on their own.
+export function settingsFrom(stored, pad) {
+  const standard = isStandard(pad);
+  const defaults = { bindings: standard ? gamepadBindings(2) : structuredClone(RADIO), calibration: {}, mode: 2, deadband: standard ? 0.08 : 0.02 };
+  if (!stored || typeof stored !== "object") return defaults;
+  return stored.bindings ? { ...defaults, ...stored } : { ...defaults, bindings: stored };
+}
+
+const load = (key) => {
+  try { return JSON.parse(localStorage.getItem(`rf-sim:${key}`)); } catch { return null; }   // not ours
+};
+const store = (key, value) => {
+  try { localStorage.setItem(`rf-sim:${key}`, JSON.stringify(value)); } catch { /* private mode */ }
+};
 
 export class Input {
   constructor() {
     this.sticks = { roll: 0, pitch: 0, yaw: 0, coll: COLL_REST };
     this.switches = { arm: 0, motor: 0, acro: 0, rescue: 0 };
     this.keys = new Set();
-    this.keySticks = { roll: 0, pitch: 0, yaw: 0, coll: COLL_REST };
-    this.device = null;           // id of the gamepad in use
-    this.previous = null;         // its state one tick ago, for the toggles
-    this.bindings = {};
-    this.learning = null;
+    this.keySticks = { ...this.sticks };
+    this.keyMode = load("keyboard-mode") ?? 2;
+    this.chosen = load("device");  // id picked in the setup, KEYBOARD, or null: the first one found
+    this.device = null;            // id of the controller in use
+    this.settings = null;          // its bindings, calibration, stick mode and deadband
+    this.previous = null;          // its state one tick ago, for the toggles
+    this.learning = null;          // { name, rest, taken, done }
+    this.busy = false;             // the setup has the sticks: nothing is sent
+    this.offFirst = new Set();     // switches that were just assigned: they count once they were off
     this.replaced = false;
     this.last = performance.now();
     this.onDevice = () => {};
+    this.onReset = () => {};
     window.addEventListener("blur", () => this.keys.clear());
     setInterval(() => this.tick(), SEND_MS);
   }
@@ -98,6 +139,9 @@ export class Input {
     };
     socket.onopen = () => { this.socket = socket; };
   }
+
+  get bindings() { return this.settings?.bindings ?? {}; }
+  get mode() { return this.settings?.mode ?? this.keyMode; }
 
   // --- keyboard; true if the key is a stick
 
@@ -123,16 +167,21 @@ export class Input {
     this.keySticks.coll = clamp(this.keySticks.coll + lift * KEY_COLL_RATE * dt, -1, 1);
   }
 
-  // --- switches on the page and on the keyboard
+  // --- switches on the page, on the keyboard and a gamepad's push buttons
+
+  // True if a switch of the radio decides: the page can't flip that one.
+  onRadio(name) {
+    return Boolean(this.bindings[name]) && this.bindings[name].kind !== "toggle";
+  }
 
   toggle(name) {
-    if (this.bindings[name] && this.bindings[name].kind !== "toggle") return false;   // the radio's switch decides
+    if (this.onRadio(name)) return false;
     this.switches[name] = this.switches[name] ? 0 : (name === "motor" ? 2 : 1);
     return true;
   }
 
   hold() {
-    if (this.bindings.motor && this.bindings.motor.kind !== "toggle") return false;
+    if (this.onRadio("motor") || this.onRadio("hold")) return false;
     this.switches.motor = this.switches.motor === 1 ? 2 : 1;
     return true;
   }
@@ -147,60 +196,122 @@ export class Input {
     this.keySticks.coll = COLL_REST;
   }
 
-  // --- radio or gamepad
+  // --- controllers
+
+  get pads() {
+    return [...navigator.getGamepads()].filter((p) => p?.connected && p.axes.length >= 2);
+  }
 
   pad() {
-    const pads = [...navigator.getGamepads()].filter((p) => p?.connected && p.axes.length >= 2);
-    return pads.find((p) => p.id === this.device) ?? pads[0] ?? null;
+    if (this.chosen === KEYBOARD) return null;
+    const { pads } = this;
+    return pads.find((p) => p.id === this.chosen) ?? pads.find((p) => p.id === this.device) ?? pads[0] ?? null;
+  }
+
+  choose(id) {
+    this.chosen = id;
+    store("device", id);
   }
 
   useDevice(pad) {
     this.device = pad?.id ?? null;
     this.previous = pad ? snapshot(pad) : null;
     this.learning = null;
-    if (!pad) {
-      this.bindings = {};
-      this.allOff();              // the radio is gone: nothing stays on behind the pilot's back
-    } else {
-      let stored = null;
-      try { stored = JSON.parse(localStorage.getItem(`rf-sim:${pad.id}`)); } catch { /* not ours */ }
-      this.bindings = stored ?? structuredClone(pad.mapping === "standard" ? STANDARD : RADIO);
-    }
+    this.settings = pad ? settingsFrom(load(pad.id), pad) : null;
+    if (!pad) this.allOff();      // the radio is gone: nothing stays on behind the pilot's back
     this.onDevice(pad);
   }
 
-  learn(name) {
+  // --- setup
+
+  change(settings) {
+    Object.assign(this.settings, settings);
+    store(this.device, this.settings);
+  }
+
+  restore() {
     const pad = this.pad();
-    this.learning = pad && this.learning?.name !== name ? { name, rest: snapshot(pad) } : null;
+    if (pad) this.change(settingsFrom(null, pad));
+  }
+
+  // The next control that moves becomes `name`; done(found) follows. `taken`: bindings of
+  // controls that can't be it.
+  learn(name, taken = [], done = () => {}) {
+    const pad = this.pad();
+    this.learning = pad ? { name, rest: snapshot(pad), taken, done } : null;
   }
 
   bind(name, binding) {
-    this.bindings[name] = binding;
-    try { localStorage.setItem(`rf-sim:${this.device}`, JSON.stringify(this.bindings)); } catch { /* private mode */ }
+    const bindings = { ...this.bindings };
+    if (binding) bindings[name] = binding;
+    else delete bindings[name];
+    if (!binding && name in this.switches) this.switches[name] = 0;
+    this.change({ bindings });
+  }
+
+  reverse(name) {
+    const b = this.bindings[name];
+    if (b && b.kind !== "toggle") this.bind(name, { ...b, sign: -(b.sign ?? 1) });
+  }
+
+  // A gamepad's sticks follow the mode; a radio sorts its channels itself, there the mode
+  // only says how the sticks are drawn and named.
+  setMode(mode) {
+    if (!this.settings) {
+      this.keyMode = mode;
+      store("keyboard-mode", mode);
+      return;
+    }
+    const pad = this.pad();
+    if (!pad || !isStandard(pad)) return this.change({ mode });
+    const next = gamepadBindings(mode);
+    this.change({ mode, bindings: { ...this.bindings, ...Object.fromEntries(STICKS.map((n) => [n, next[n]])) } });
   }
 
   readPad(pad) {
     if (this.learning) {
-      const { name, rest } = this.learning;
-      const found = movedControl(rest, pad, STICKS.includes(name));
+      const { name, rest, taken, done } = this.learning;
+      const found = movedControl(rest, pad, STICKS.includes(name), taken);
       if (found) {
         this.learning = null;
+        this.previous = snapshot(pad);
+        this.offFirst.add(name);
         this.bind(name, found);
-        this.onDevice(pad);
+        done(found);
       }
     }
+    const { bindings, calibration, deadband: band } = this.settings;
     for (const stick of STICKS) {
-      const b = this.bindings[stick];
-      if (b) this.sticks[stick] = stick === "coll" ? readBinding(b, pad) : deadband(readBinding(b, pad));
+      const b = bindings[stick];
+      const v = b ? readBinding(b, pad, calibration) : (stick === "coll" ? COLL_REST : 0);
+      this.sticks[stick] = stick === "coll" ? v : deadband(v, band);
     }
+    const on = (name) => {
+      const v = readBinding(bindings[name], pad);
+      if (v < -0.33) this.offFirst.delete(name);
+      return v > 0.33 && !this.offFirst.has(name);
+    };
+    const pressed = (name) => pad.buttons[bindings[name].index]?.pressed && !this.previous.buttons[bindings[name].index];
     for (const name of SWITCHES) {
-      const b = this.bindings[name];
+      const b = bindings[name];
       if (!b) continue;
-      if (b.kind === "toggle") {
-        if (pad.buttons[b.index]?.pressed && !this.previous.buttons[b.index]) this.toggle(name);
+      if (name === "reset") {
+        const now = on(name);
+        if (now && this.resetWas === false && !this.busy) this.onReset();
+        this.resetWas = now;
+      } else if (b.kind === "toggle") {
+        if (pressed(name)) {
+          if (name === "hold") this.hold();
+          else this.toggle(name);
+        }
+      } else if (name === "motor") {
+        on(name);
+        this.switches.motor = this.offFirst.has(name) ? 0 : motorPosition(readBinding(b, pad));
+      } else if (name === "hold") {
+        if (on(name)) this.switches.motor = Math.min(1, this.switches.motor);
+        else if (!this.onRadio("motor") && this.switches.motor === 1) this.switches.motor = 2;
       } else {
-        const v = readBinding(b, pad);
-        this.switches[name] = name === "motor" ? motorPosition(v) : Number(v > 0.33);
+        this.switches[name] = Number(on(name));
       }
     }
     this.previous = snapshot(pad);
@@ -215,20 +326,28 @@ export class Input {
     this.moveKeySticks(dt);
     if (pad) this.readPad(pad);
     else Object.assign(this.sticks, this.keySticks);
-    // While a control is being bound the sticks move for the binding, not for the heli.
-    const sticks = this.learning ? { ...this.sticks, roll: 0, pitch: 0, yaw: 0 } : this.sticks;
+    // While a control is being set up the sticks move for that and not for the heli. In the
+    // air the simulator then stops the clock, as whenever nobody is at the sticks.
+    if (this.busy || this.learning) return;
     if (this.socket?.readyState === WebSocket.OPEN && this.socket.bufferedAmount < 1024) {
       this.socket.send(JSON.stringify({
-        axes: STICKS.map((n) => Number(sticks[n].toFixed(4))), sw: SWITCHES.map((n) => this.switches[n]),
+        axes: STICKS.map((n) => Number(this.sticks[n].toFixed(4))), sw: SENT.map((n) => this.switches[n]),
       }));
     }
   }
 
+  // Where a stick or switch comes from, and its value for the display.
   describe(name) {
     const b = this.bindings[name];
-    if (!b) return "page / keyboard";
-    return b.kind === "axis" ? `axis ${b.index + 1}${b.sign < 0 ? ", reversed" : ""}` : `button ${b.index + 1}`;
+    if (!b) return this.device ? (STICKS.includes(name) ? "not assigned" : "page and keyboard") : "keyboard";
+    return `${b.kind === "axis" ? "axis" : "button"} ${b.index + 1}${b.sign < 0 ? ", reversed" : ""}`;
+  }
+
+  value(name) {
+    if (STICKS.includes(name)) return this.sticks[name];
+    if (name === "motor") return this.switches.motor - 1;
+    if (name === "hold") return this.switches.motor === 1 ? 1 : -1;
+    if (name === "reset") return this.resetWas ? 1 : -1;
+    return 2 * this.switches[name] - 1;
   }
 }
-
-export { STICKS, SWITCHES, NAMES, ASK };

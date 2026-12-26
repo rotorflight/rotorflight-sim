@@ -1,5 +1,8 @@
-// A 700-class flybarless helicopter with its whole mechanics, from the airframe file that the
-// physics is computed from (heli/airframes/fbl700.json): each part sits where its mass sits.
+// A flybarless helicopter with its whole mechanics, from the airframe file that the physics is
+// computed from (heli/airframes/fbl700.json): each part sits where its mass sits. The mechanics
+// are built in the 700's dimensions; an airframe of another size says how much smaller it is
+// (shape.scale), and the 200 has the motor under its main shaft (shape.direct_drive) and
+// another one at the tail (shape.tail_motor).
 //
 // What moves, moves as on the real machine and from the firmware's own outputs: the servos
 // push the swashplate up and tilt it, the links carry that to the blade grips once a turn,
@@ -13,10 +16,23 @@ import { Link, V, blade, box, canvasTexture, cylinder, gear, loft, mergeParts, m
 
 const YELLOW = "#ffd000";
 const RED = "#e23127";
-const BLUE = "#1f56b0";
 const BLACK = "#15161a";
 const TAU = 2 * Math.PI;
 const at = (x, y, z) => V(y, z, -x);
+
+// The airframe in the dimensions the mechanics are built in: every length over the scale.
+function atFullSize(airframe) {
+  const k = 1 / airframe.shape.scale;
+  const lengths = (o, names) => ({ ...o, ...Object.fromEntries(names.filter((n) => n in o).map((n) => [n, o[n] * k])) });
+  const { x, y } = airframe.skids;
+  return {
+    ...airframe,
+    main_rotor: lengths(airframe.main_rotor, ["radius", "root", "chord", "hub_z"]),
+    tail_rotor: lengths(airframe.tail_rotor, ["radius", "root", "chord", "x", "y", "z"]),
+    skids: { x: x.map((v) => v * k), y: y * k },
+    parts: airframe.parts.map((p) => ({ ...p, at: p.at.map((v) => v * k), size: p.size.map((v) => v * k) })),
+  };
+}
 
 const PITCH_ARM = 0.026;            // grip axis to its ball: also swash travel per radian of pitch
 const SWASH_Z = 0.300;              // the plate's height at zero pitch
@@ -25,7 +41,7 @@ const SWASH_OUTER = 0.032;          // shaft to the pitch links' balls
 const HORN = 0.018;
 const TAIL_ARM = 0.012;
 
-function materials() {
+function materials(boom) {
   const standard = (color, roughness, metalness = 0, more = {}) => new THREE.MeshStandardMaterial({ color, roughness, metalness, ...more });
   const weave = canvasTexture(64, 64, (c) => {
     c.fillStyle = "#1c1d21";
@@ -55,7 +71,7 @@ function materials() {
     red: standard("#c81e1e", 0.55),
     black: standard("#101114", 0.6),
     white: standard("#f2f2ee", 0.5),
-    boom: new THREE.MeshPhysicalMaterial({ color: YELLOW, roughness: 0.35, ...clear }),
+    boom: new THREE.MeshPhysicalMaterial({ color: boom, roughness: 0.35, ...clear }),
     skid: new THREE.MeshPhysicalMaterial({ color: "#f4f5f6", roughness: 0.35, ...clear }),
     led: new THREE.MeshBasicMaterial({ color: "#35ff6a" }),
   };
@@ -93,14 +109,16 @@ function disk(radius, tip) {
 export class FblHeli {
   constructor(config) {
     this.config = config;
-    this.frame = config.airframe;
+    this.frame = atFullSize(config.airframe);
+    this.shape = config.airframe.shape;
+    this.wide = this.shape.direct_drive ? 0.047 : 0.029;      // main shaft to a side plate
     this.object = new THREE.Group();             // origin at the centre of gravity
     this.body = new THREE.Group();               // origin on the ground under the main shaft
     this.object.add(this.body);
-    this.body.scale.setScalar(config.scale);
+    this.body.scale.setScalar(config.scale * this.shape.scale);
     const [cx, cy, cz] = config.cg;              // the flown heli's own, in its own metres
-    this.body.position.copy(at(-cx, -cy, -cz));
-    this.m = materials();
+    this.body.position.copy(at(-cx, -cy, config.sink - cz));     // the skids' tubes stay above the ground
+    this.m = materials(this.shape.colors[0]);
     this.blades = config.blades;
     this.angle = Math.PI / 2;                    // blades across: how a heli is parked
     this.tailAngle = 0;
@@ -123,6 +141,23 @@ export class FblHeli {
 
   part(name) {
     return this.frame.parts.find((p) => p.name === name).at;
+  }
+
+  size(name) {
+    return this.frame.parts.find((p) => p.name === name).size;
+  }
+
+  // The graphics card keeps its copies until it is told.
+  dispose() {
+    this.object.traverse((o) => {
+      if (!o.isMesh) return;
+      o.geometry.dispose();
+      for (const material of [o.material].flat()) {
+        material.map?.dispose();
+        material.dispose();
+      }
+      o.dispose?.();
+    });
   }
 
   add(geometry, material, position, parent = this.body) {
@@ -154,26 +189,28 @@ export class FblHeli {
       [0.0, 0.236, 0.0075], [-0.112, 0.176, 0.006], [0.078, 0.206, 0.007],
     ];
     const side = plate(outline, holes, 0.002, 0.0004).rotateY(Math.PI / 2);
-    for (const y of [-0.029, 0.029]) this.add(side, m.carbon, at(0, y, 0));
+    const inside = 2 * this.wide - 0.002;
+    for (const y of [-this.wide, this.wide]) this.add(side, m.carbon, at(0, y, 0));
     // Battery tray, motor mount, bearing blocks, spacers
-    this.add(box(0.058, 0.002, 0.345), m.carbon, at(0.128, 0, 0.0775));
-    this.add(box(0.056, 0.004, 0.086), m.anodised, at(0.080, 0, 0.2085));
+    this.add(box(inside + 0.002, 0.002, 0.345), m.carbon, at(0.128, 0, 0.0775));
+    if (!this.shape.direct_drive) this.add(box(inside, 0.004, 0.086), m.anodised, at(0.080, 0, 0.2085));
     for (const z of [0.2045, 0.246]) {
-      const block = this.add(box(0.055, 0.012, 0.030), m.anodised, at(0, 0, z));
+      const block = this.add(box(inside - 0.001, 0.012, 0.030), m.anodised, at(0, 0, z));
       this.add(ring(0.0125, 0.006, 0.014), m.accent, null, block);
     }
     const spacers = [[0.285, 0.088], [0.255, 0.182], [0.140, 0.182], [-0.050, 0.086], [-0.128, 0.130], [-0.128, 0.210], [-0.066, 0.248], [0.040, 0.250]];
-    for (const [x, z] of spacers) this.add(cylinder(0.0035, 0.056, "x", 14), m.accent, at(x, 0, z));
+    for (const [x, z] of spacers) this.add(cylinder(0.0035, inside, "x", 14), m.accent, at(x, 0, z));
     const screws = [];
     for (const [x, z] of [...spacers, [0.012, 0.2045], [-0.012, 0.2045], [0.012, 0.246], [-0.012, 0.246], [0.050, 0.2085], [0.110, 0.2085],
       [-0.100, 0.205], [-0.124, 0.187]]) {
-      for (const s of [-1, 1]) screws.push([at(x, s * 0.0312, z), V(s, 0, 0)]);
+      for (const s of [-1, 1]) screws.push([at(x, s * (this.wide + 0.0022), z), V(s, 0, 0)]);
     }
     this.screws(screws);
   }
 
   buildDrive() {
     const m = this.m;
+    if (this.shape.direct_drive) return this.buildDirectDrive();
     const { main_teeth: teeth, pinion_teeth: pinionTeeth } = this.frame.drive;
     const [gx, , gz] = this.part("main gear");
     const [mx, , mz] = this.part("motor");
@@ -218,6 +255,37 @@ export class FblHeli {
     this.add(gear(pinionTeeth, pinionRadius, 0.016, 0.003), m.brass, V(0, gz - mz, 0), this.bell);
   }
 
+  // A flat outrunner whose bell carries the main shaft.
+  buildDirectDrive() {
+    const m = this.m;
+    const [, , mz] = this.part("motor");
+    const [width, , height] = this.size("motor");
+    const r = width / 2;
+    const hub = this.frame.main_rotor.hub_z;
+    this.shaft = new THREE.Group();
+    this.body.add(this.shaft);
+    this.add(cylinder(0.006, hub - mz, "y", 24), m.steel, at(0, 0, (hub + mz) / 2), this.shaft);
+    this.add(ring(0.011, 0.006, 0.006), m.aluminium, at(0, 0, 0.256), this.shaft);
+    const base = this.add(cylinder(r * 0.8, 0.006, "y", 40), m.anodised, at(0, 0, mz + height / 2 + 0.003));
+    this.add(box(2 * this.wide - 0.003, 0.005, 0.040), m.anodised, V(0, 0.005, 0), base);
+    for (let i = 0; i < 12; i++) {
+      const a = i / 12 * TAU;
+      this.add(cylinder(0.006, height * 0.8, "y", 8), m.copper, at(0.68 * r * Math.cos(a), 0.68 * r * Math.sin(a), mz + 0.002));
+    }
+    this.bell = new THREE.Group();
+    this.bell.position.copy(at(0, 0, mz));
+    this.body.add(this.bell);
+    this.add(ring(r, r * 0.86, height * 0.8, 56), m.anodised, null, this.bell);
+    this.add(ring(r * 1.004, r * 0.96, 0.005, 56), m.accent, V(0, 0.008, 0), this.bell);
+    this.add(cylinder(0.012, 0.012, "y", 20), m.anodised, V(0, -height * 0.36, 0), this.bell);
+    for (let i = 0; i < 7; i++) {
+      const spoke = this.add(box(r * 0.8, 0.005, 0.007), m.anodised, null, this.bell);
+      const a = i / 7 * TAU;
+      spoke.position.set(0.53 * r * Math.cos(a), -height * 0.38, 0.53 * r * Math.sin(a));
+      spoke.rotation.y = -a;
+    }
+  }
+
   wire(points, color, radius = 0.0014) {
     this.add(tube(points.map((p) => at(...p)), radius, 30, 8), this.m[color]);
   }
@@ -226,30 +294,34 @@ export class FblHeli {
     const m = this.m;
     const [bx, , bz] = this.part("battery");
     const { cells, capacity_ah: ah } = this.frame.battery;
+    const [long, wide, high] = this.size("battery");
+    const sticks = cells > 6 ? 2 : 1;              // a 12S pack is two 6S ones on top of each other
+    const each = cells / sticks;
     const pack = label(1024, 320, (c, w, h) => {
       c.fillStyle = "#1a1d24";
       c.fillRect(0, 0, w, h);
       c.fillStyle = YELLOW;
       c.fillRect(0, h * 0.78, w, h * 0.10);
-      text(c, `${cells / 2}S  ${Math.round(ah * 1000)} mAh`, w * 0.36, h * 0.30, 96, "#ffffff");
-      text(c, `${(cells / 2 * 3.7).toFixed(1)} V  LiPo`, w * 0.36, h * 0.58, 56, "#b9c3cf");
+      text(c, `${each}S  ${Math.round(ah * 1000)} mAh`, w * 0.36, h * 0.30, 96, "#ffffff");
+      text(c, `${(each * 3.7).toFixed(1)} V  LiPo`, w * 0.36, h * 0.58, 56, "#b9c3cf");
       text(c, "70C", w * 0.83, h * 0.42, 130, YELLOW);
     });
-    for (const s of [-1, 1]) {
-      const stick = this.add(box(0.050, 0.0445, 0.298), [pack, pack, m.black, m.black, m.black, m.black], at(bx, 0, bz + s * 0.0228));
-      this.add(box(0.044, 0.002, 0.29), m.black, V(0, s * 0.0225, 0), stick);
+    const [w, h, l] = [Math.min(wide - 0.006, 2 * this.wide - 0.008), high / sticks - 0.0015, long - 0.002];
+    for (let i = 0; i < sticks; i++) {
+      const stick = this.add(box(w, h, l), [pack, pack, m.black, m.black, m.black, m.black], at(bx, 0, bz + (i - (sticks - 1) / 2) * 0.0456));
+      if (sticks > 1) this.add(box(w - 0.006, 0.002, l - 0.008), m.black, V(0, (i || -1) * 0.0225, 0), stick);
     }
-    for (const x of [0.045, 0.215]) this.add(box(0.0545, 0.0945, 0.018), m.plastic, at(x, 0, bz));     // straps
+    for (const s of [-1, 1]) this.add(box(w + 0.0045, high + 0.0025, 0.018), m.plastic, at(bx + s * 0.28 * long, 0, bz));     // straps
 
     const [ex, , ez] = this.part("esc");
     const esc = this.add(box(0.046, 0.022, 0.088), label(512, 256, (c, w, h) => {
       c.fillStyle = "#20242b";
       c.fillRect(0, 0, w, h);
-      text(c, "ESC 160A HV", w / 2, h * 0.4, 62, "#ffffff");
-      text(c, "6-14S  BEC", w / 2, h * 0.7, 40, "#9fb0c4");
+      text(c, cells > 6 ? "ESC 160A HV" : cells > 4 ? "ESC 80A" : "ESC 30A", w / 2, h * 0.4, 62, "#ffffff");
+      text(c, cells > 6 ? "6-14S  BEC" : cells > 4 ? "3-6S  BEC" : "2-4S  BEC", w / 2, h * 0.7, 40, "#9fb0c4");
     }), at(ex, 0, ez - 0.004));
     for (let i = 0; i < 11; i++) this.add(box(0.0015, 0.010, 0.084), m.accent, V(-0.021 + i * 0.0042, 0.016, 0), esc);
-    for (const [i, y] of [-0.012, 0, 0.012].entries()) {
+    if (!this.shape.direct_drive) for (const [i, y] of [-0.012, 0, 0.012].entries()) {
       this.wire([[0.160, y, ez], [0.140, y * 1.2, ez + 0.004], [0.118, y * 1.1, 0.224], [0.098, y, 0.216]], ["red", "black", "white"][i], 0.0021);
     }
     this.wire([[0.249, 0.010, ez - 0.006], [0.272, 0.014, 0.196], [0.292, 0.012, 0.166], [0.284, 0.008, 0.150]], "red", 0.0024);
@@ -314,6 +386,7 @@ export class FblHeli {
         this.hornArm(horn, direction);
         return { phi, direction, horn, link: new Link(this.body, 0.0013, this.m.steel, this.m.plastic) };
       });
+    if (this.shape.tail_motor) return;
     this.tailServo = this.servo(at(...this.part("tail servo")), -1, "y", "HV TAIL");
     const arm = this.add(box(0.003, HORN, 0.0055), this.m.aluminium, V(0, HORN / 2, 0), this.tailServo);
     this.add(new THREE.SphereGeometry(0.0024, 12, 10), this.m.steel, V(0, HORN / 2, 0), arm);
@@ -405,11 +478,13 @@ export class FblHeli {
   buildTail() {
     const m = this.m;
     const t = this.frame.tail_rotor;
-    const boom = 0.905;
+    const boom = -t.x - 0.050;
     this.add(cylinder(0.014, boom, "z", 28), m.boom, at(-0.075 - boom / 2, 0, t.z));
     for (const x of [-0.105, -0.128]) this.add(ring(0.019, 0.014, 0.012).rotateX(Math.PI / 2), m.anodised, at(x, 0, t.z));
-    this.add(label2(m), decal(), at(-0.52, 0.0143, t.z));
-    this.add(label2(m).rotateY(Math.PI), decal(), at(-0.52, -0.0143, t.z));
+    const name = decal(this.shape.label);
+    this.add(label2(m), name, at(0.524 * t.x, 0.0143, t.z));
+    this.add(label2(m).rotateY(Math.PI), name, at(0.524 * t.x, -0.0143, t.z));
+    if (this.shape.tail_motor) return this.buildTailMotor();
     // Boom struts with their clamp
     for (const s of [-1, 1]) {
       const a = at(-0.115, s * 0.028, 0.140);
@@ -424,10 +499,7 @@ export class FblHeli {
     for (const y of [-0.0165, 0.0165]) this.add(side, m.anodised, at(t.x, y, t.z));
     this.add(cylinder(0.012, 0.030, "x", 28), m.anodised, at(t.x, 0, t.z));
     this.add(cylinder(0.0095, 0.004, "x", 24), m.accent, at(t.x, 0.0185, t.z));
-    const fin = plate([[0.030, 0.012], [0.004, 0.100], [-0.020, 0.112], [-0.034, 0.104], [-0.030, 0.0], [-0.040, -0.120],
-      [-0.052, -0.158], [-0.030, -0.161], [-0.010, -0.120], [0.014, -0.030]],
-    [[-0.016, 0.055, 0.009], [-0.012, 0.028, 0.007], [-0.024, -0.070, 0.008], [-0.032, -0.105, 0.006]], 0.002, 0.0004).rotateY(Math.PI / 2);
-    this.add(fin, m.carbon, at(t.x, 0.0195, t.z));
+    this.buildFin();
 
     // The rotor, turning about the shaft (x); its two blades point up and down
     this.tail = new THREE.Group();
@@ -479,11 +551,50 @@ export class FblHeli {
     this.add(box(0.016, 0.004, 0.004), m.accent, V(-0.008, 0, 0), this.lever);
     this.add(box(0.012, 0.006, 0.010), m.anodised, at(t.x + 0.024, -0.020, t.z + 0.004));
     this.pushrod = new Link(this.body, 0.0015, m.tubeCarbon, m.aluminium);
-    for (const x of [-0.25, -0.42, -0.72, -0.85]) {
+    for (const x of [-0.25, -0.40, -0.72, -0.85]) {
       this.add(ring(0.0155, 0.014, 0.008).rotateX(Math.PI / 2), m.plastic, at(x, 0, t.z));
       this.add(ring(0.0035, 0.0018, 0.006, 12).rotateX(Math.PI / 2), m.plastic, at(x, -0.0245 - (x + 0.25) * 0.012, t.z - 0.001 - (x + 0.25) * 0.006));
       this.add(box(0.010, 0.002, 0.006), m.plastic, at(x, -0.0185, t.z));
     }
+  }
+
+  buildFin() {
+    const t = this.frame.tail_rotor;
+    const fin = plate([[0.030, 0.012], [0.004, 0.100], [-0.020, 0.112], [-0.034, 0.104], [-0.030, 0.0], [-0.040, -0.120],
+      [-0.052, -0.158], [-0.030, -0.161], [-0.010, -0.120], [0.014, -0.030]],
+    [[-0.016, 0.055, 0.009], [-0.012, 0.028, 0.007], [-0.024, -0.070, 0.008], [-0.032, -0.105, 0.006]], 0.002, 0.0004).rotateY(Math.PI / 2);
+    this.add(fin, this.m.carbon, at(t.x, 0.0195, t.z));
+  }
+
+  // An outrunner at the end of the boom that turns a fixed propeller: yaw is its speed.
+  buildTailMotor() {
+    const m = this.m;
+    const t = this.frame.tail_rotor;
+    this.add(box(0.024, 0.032, 0.046), m.plastic, at(t.x + 0.006, 0, t.z));
+    this.add(cylinder(0.024, 0.006, "x", 32), m.anodised, at(t.x, -0.014, t.z));
+    this.buildFin();
+    this.wire([[t.x + 0.030, 0.004, t.z + 0.012], [0.7 * t.x, 0.003, t.z + 0.016], [0.3 * t.x, 0.003, t.z + 0.016], [-0.09, 0.004, t.z + 0.014]], "black", 0.0026);
+    this.tail = new THREE.Group();
+    this.tail.position.copy(at(t.x, 0, t.z));
+    this.body.add(this.tail);
+    this.add(cylinder(0.026, 0.020, "x", 36), m.anodised, V(-0.028, 0, 0), this.tail);
+    this.add(cylinder(0.0263, 0.004, "x", 36), m.accent, V(-0.028, 0, 0), this.tail);
+    this.add(cylinder(0.009, 0.012, "x", 20), m.plastic, V(t.y, 0, 0), this.tail);
+    this.tailBlade = new THREE.MeshStandardMaterial({ color: "#f07f13", roughness: 0.4, side: THREE.DoubleSide, transparent: true, forceSinglePass: true });
+    for (const i of [0, 1]) {
+      const arm = new THREE.Group();
+      arm.position.x = t.y;
+      arm.rotation.x = Math.PI / 2 + i * Math.PI;
+      this.tail.add(arm);
+      const turned = new THREE.Group();
+      turned.rotation.z = -Math.PI / 2 - 0.35;
+      arm.add(turned);
+      this.add(blade(0.004, t.radius, t.chord), this.tailBlade, null, turned);
+    }
+    this.tailDisk = disk(t.radius, "rgba(240,127,19,.5)");
+    this.tailDisk.geometry.rotateZ(Math.PI / 2);
+    this.tailDisk.position.x = t.y;
+    this.tail.add(this.tailDisk);
   }
 
   buildSkids() {
@@ -506,8 +617,8 @@ export class FblHeli {
   buildCanopy() {
     // Half width, bottom and top along x, nose first; smooth in between.
     const stations = [[0.425, 0.003, 0.150, 0.155], [0.418, 0.020, 0.134, 0.170], [0.395, 0.041, 0.112, 0.192], [0.350, 0.058, 0.094, 0.219],
-      [0.290, 0.068, 0.080, 0.246], [0.220, 0.073, 0.072, 0.270], [0.150, 0.075, 0.070, 0.286], [0.080, 0.072, 0.074, 0.292],
-      [0.020, 0.065, 0.084, 0.284], [-0.060, 0.054, 0.104, 0.262]];
+      [0.290, 0.068, 0.080, 0.246], [0.220, 0.073, 0.072, 0.270], [0.150, 0.077, 0.070, 0.286], [0.080, 0.078, 0.074, 0.292],
+      [0.020, 0.0775, 0.084, 0.284], [-0.060, 0.072, 0.104, 0.262]];
     const curve = (k) => (x) => {
       let i = stations.findIndex((s) => s[0] <= x);
       if (i < 0) i = stations.length - 1;
@@ -535,10 +646,11 @@ export class FblHeli {
     }));
     // The two sides in different colours and a dark belly: from far away that is how an RC
     // pilot sees which way the heli points and leans.
+    const [main, right, left] = this.shape.colors;
     const paint = canvasTexture(2048, 1024, (c, w, h) => {        // canvas top = the open rear end
-      c.fillStyle = YELLOW;
+      c.fillStyle = main;
       c.fillRect(0, 0, w, h);
-      for (const [flip, color] of [[0, RED], [1, BLUE]]) {
+      for (const [flip, color] of [[0, right], [1, left]]) {
         c.save();
         if (flip) { c.translate(w, 0); c.scale(-1, 1); }
         c.fillStyle = color;
@@ -580,7 +692,8 @@ export class FblHeli {
     }));
     for (const s of [-1, 1]) {                                    // grommets on their posts
       this.add(cylinder(0.0055, 0.004, "x", 20), this.m.black, at(-0.030, s * (width(-0.030) - 0.0005), 0.183), this.canopy);
-      this.add(cylinder(0.0022, 0.034, "x", 12), this.m.aluminium, at(-0.030, s * 0.045, 0.183));
+      const post = width(-0.030) - this.wide;
+      this.add(cylinder(0.0022, post, "x", 12), this.m.aluminium, at(-0.030, s * (this.wide + post / 2), 0.183));
     }
   }
 
@@ -610,8 +723,8 @@ export class FblHeli {
     this.motorAngle += step(rpm * this.frame.drive.gear_ratio, 330);
     this.tailAngle += step(tailRpm, 420);
     this.head.rotation.y = this.shaft.rotation.y = this.outer.rotation.y = -this.angle;
-    this.bell.rotation.y = this.motorAngle;
-    this.tubeGear.rotation.z = this.motorAngle;
+    this.bell.rotation.y = this.shape.direct_drive ? -this.angle : this.motorAngle;
+    if (this.tubeGear) this.tubeGear.rotation.z = this.motorAngle;
     this.tail.rotation.x = this.tailAngle;
 
     const blur = (speed) => Math.min(1, Math.max(0, (speed - 150) / 450));
@@ -668,9 +781,10 @@ export class FblHeli {
     });
     this.diskTilt.rotation.set(a1s, 0, -b1s);
 
+    if (this.shape.tail_motor) return;
     // Tail: servo, rod, lever, slider, grips. More pitch pushes the tail to the left.
     const t = this.frame.tail_rotor;
-    const tailPitch = this.config.tailMotor ? 0.2 : -rad(t.pitch_deg) * tail;
+    const tailPitch = -rad(t.pitch_deg) * tail;
     const slide = TAIL_ARM * Math.sin(tailPitch);
     this.slider.position.x = t.y + 0.017 + slide;
     for (const { grip, pin, link } of this.tailGrips) {
@@ -691,10 +805,12 @@ export class FblHeli {
 const label2 = () => new THREE.CylinderGeometry(0.01435, 0.01435, 0.30, 20, 1, true, -0.75, 1.5)
   .rotateX(-Math.PI / 2).rotateZ(-Math.PI / 2).translate(-0.0143, 0, 0);
 
-function decal() {
-  return label(1024, 128, (c, w, h) => {
-    c.fillStyle = "rgba(0,0,0,0)";
-    c.clearRect(0, 0, w, h);
-    text(c, "ROTORFLIGHT  700", w / 2, h / 2, 74, "#15161a");
+function decal(size) {
+  return label(128, 1024, (c, h, w) => {           // its width goes round the boom, its height along it
+    c.clearRect(0, 0, h, w);
+    c.translate(h / 2, w / 2);
+    c.rotate(-Math.PI / 2);
+    c.translate(-w / 2, -h / 2);
+    text(c, `ROTORFLIGHT  ${size}`, w / 2, h / 2, 74, "#15161a");
   }, { transparent: true, polygonOffset: true, polygonOffsetFactor: -2 });
 }

@@ -1,5 +1,7 @@
 // The overlay: status line, buttons, numbers, sticks and a small artificial horizon.
 
+import { STICK_MODES } from "./input.js";
+
 const $ = (id) => document.getElementById(id);
 
 // The firmware's arming blockers, in a pilot's words.
@@ -23,6 +25,7 @@ export class Hud {
   describe(config) {
     this.config = config;
     $("heli-name").textContent = config.name;
+    this.setButton("helis", { label: `Heli: ${config.name}` });
     this.hint = config.pypy ? "" : ". It runs twice as fast with PyPy, see heli/README.md";
   }
 
@@ -40,7 +43,7 @@ export class Hud {
   }
 
   setDevice(pad) {
-    if (pad) this.toast(`Flying with ${pad.id.replace(/\s*\(.*\)$/, "")}`);
+    if (pad) this.toast(`Flying with ${pad.id.replace(/\s*\(.*\)$/, "") || pad.id}`);
     document.body.classList.toggle("has-radio", Boolean(pad));
   }
 
@@ -51,12 +54,13 @@ export class Hud {
     if (state.fc === "boot") return this.setStatus("wait", "The flight controller is starting…");
     if (input.replaced) return this.setStatus("error", "Another window has the sticks. Reload this one to take them back");
     if (!input.socket) return this.setStatus("wait", "Connecting the sticks…");
+    if (input.busy || input.learning) return this.setStatus("wait", "Setting up the controller: the heli doesn't get your sticks meanwhile");
     if (state.crash) return this.setStatus("error", `Crashed: ${state.crash}`);
     if (state.paused) return this.setStatus("wait", "Paused (P)");
     if (state.disarmFirst && input.switches.arm) return this.setStatus("wait", "Turn the arm switch off, then on again");
     if (state.armed) {
       const slow = state.speed < 0.95 ? ` – slow motion: this computer only manages ${Math.round(100 * state.speed)} % of real time${this.hint}` : "";
-      const motor = ["motor off: 2 starts it", "throttle hold (autorotation)", "motor on"][input.switches.motor];
+      const motor = [input.onRadio("motor") ? "motor off: start it with your switch" : "motor off: 2 starts it", "throttle hold (autorotation)", "motor on"][input.switches.motor];
       return this.setStatus(slow ? "wait" : "ok", `Armed, ${motor}${slow}`);
     }
     if (state.blockers === null) return this.setStatus("wait", "The flight controller is starting…");
@@ -94,7 +98,7 @@ export class Hud {
 
   update(state, distance, input, now) {
     this.drawHorizon(state);
-    this.drawSticks(input.sticks);
+    this.drawSticks(input.sticks, STICK_MODES[input.mode]);
     if (now < this.nextUpdate) return;   // digits at 10 Hz stay readable
     this.nextUpdate = now + 0.1;
     const v = this.values;
@@ -120,12 +124,12 @@ export class Hud {
     this.setButton("rescue", { pressed: Boolean(rescue) });
   }
 
-  // Mode 2: yaw and collective left, cyclic right.
-  drawSticks({ roll, pitch, yaw, coll }) {
+  drawSticks(sticks, [leftX, leftY, rightX, rightY]) {
     const c = this.sticks;
     const size = c.canvas.height;
     c.clearRect(0, 0, c.canvas.width, size);
-    [[0, yaw, coll], [c.canvas.width - size, roll, pitch]].forEach(([left, x, y]) => {
+    [[0, leftX, leftY], [c.canvas.width - size, rightX, rightY]].forEach(([left, nameX, nameY]) => {
+      const [x, y] = [sticks[nameX], sticks[nameY]];
       const r = size / 2 - 10;
       c.strokeStyle = "rgba(255,255,255,.35)";
       c.lineWidth = 2;

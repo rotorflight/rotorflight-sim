@@ -6,9 +6,9 @@ flying field in the browser.
     python3 heli/fly.py <rotorflight_SITL.elf> [--heli fbl700]
 
 Opens http://127.0.0.1:5780/ - the page shows the field and reads the sticks: a radio or
-gamepad on USB, or the keyboard. The Configurator connects to tcp://127.0.0.1:5762
-meanwhile, and "Save and Reboot" works: the SITL is started again on the same
-configuration, which stays in the run directory (work/<heli>/) between flights.
+gamepad on USB, or the keyboard. It changes to another heli and opens the Configurator
+(web_configurator.py; another one connects to tcp://127.0.0.1:5762). "Save and Reboot" works: the SITL is started again
+on the same configuration, which stays in the run directory (work/<heli>/) between flights.
 
 The physics and the lockstep are heli_bridge.py's: one model step per 250 us gyro cycle.
 Here the steps are paced to the wall clock. If the host cannot keep up, the flight runs
@@ -43,6 +43,7 @@ from physical import read_airframe                        # noqa: E402
 from sensors import Sensors                                   # noqa: E402
 from servos import Servos, TYPES as SERVO_TYPES               # noqa: E402
 from swash import Swash                                       # noqa: E402
+from web_configurator import SOURCE as CONFIGURATOR, WebConfigurator   # noqa: E402
 from wind import Wind                                         # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -69,15 +70,23 @@ M7R_1800 = ['set roll_p_gain = 48', 'set roll_i_gain = 100', 'set roll_d_gain = 
             'set yaw_p_gain = 71', 'set yaw_i_gain = 125', 'set yaw_d_gain = 14',
             'set gov_p_gain = 44', 'set collective_rc_rate = 114']
 
-# What to fly: model, headspeed, and the tune - a replay case's, or the firmware defaults
+# What to fly: model, headspeed, and the tune - a replay case's, or the firmware defaults.
+# The ones with a size are offered in the page, smallest first.
 HELIS = {
-    'fbl700': dict(name='FBL 700', model='fbl700', rpm=1800, cli=M7R_1800,
+    'stratos200': dict(name='Stratos 200', model='stratos200', rpm=3300, size='200',
+                       about='Three blades, motorized tail, 4S. Flies like the real one\'s logs. Quick and light: '
+                             'the hardest of the three to see and to hold in wind.',
+                       dump=os.path.join(REPLAYS, 'stratos_3300', 'dump.txt'),
+                       tune=os.path.join(REPLAYS, 'stratos_3300', 'tune.txt')),
+    'fbl500': dict(name='FBL 500', model='fbl500', rpm=2300, size='500',
+                   about='Two blades, servo tail, 6S, 2.1 kg. Computed from its parts. Livelier than the 700, '
+                         'on the firmware\'s default gains.'),
+    'fbl700': dict(name='FBL 700', model='fbl700', rpm=1800, size='700', cli=M7R_1800,
+                   about='Two blades, servo tail, 12S, 5.1 kg. Computed from its parts. The calmest and the '
+                         'easiest to see: a good one to start with.',
                    tune=os.path.join(REPLAYS, 'm7r_cruise', 'tune.txt')),
     'm7r': dict(name='OMP M7R', model='m7r', rpm=1800,
                 tune=os.path.join(REPLAYS, 'm7r_cruise', 'tune.txt'), cli=M7R_1800),
-    'stratos200': dict(name='Stratos 200', model='stratos200', rpm=3300,
-                       dump=os.path.join(REPLAYS, 'stratos_3300', 'dump.txt'),
-                       tune=os.path.join(REPLAYS, 'stratos_3300', 'tune.txt')),
     'protos380': dict(name='MSH Protos 380', model='protos380', rpm=2200),
     'devil505': dict(name='ALZRC Devil 505', model='devil505', rpm=2300),
     'nimbus': dict(name='Nimbus', model='nimbus', rpm=1900),
@@ -181,6 +190,13 @@ class Firmware:
     def configured(self):
         return os.path.join(self.rundir, 'configured')
 
+    def forget(self):
+        """Back to the heli's original settings at the next boot. Only this tool's own marker
+        and the SITL's store go: the blackbox flash stays."""
+        for name in ('configured', 'eeprom.bin'):
+            if os.path.exists(os.path.join(self.rundir, name)):
+                os.remove(os.path.join(self.rundir, name))
+
     def boot(self):
         """Start in the background; `ready` once the lockstep may begin."""
         self.ready = False
@@ -252,6 +268,10 @@ class Firmware:
             self.log.close()
             self.log = None
 
+    def again(self):
+        """This firmware, not started yet."""
+        return Firmware(self.elf, self.rundir, self.commands)
+
     def shutdown(self):
         self.stopping = True
         if self._thread:
@@ -262,15 +282,13 @@ class Firmware:
 class Simulator:
     """One heli on the field: the model, what drives it, crashes and resets."""
 
-    def __init__(self, heli, firmware, wind_level='off', servos=None, sensors=None):
-        self.heli, self.fw = heli, firmware
-        self.servos = servos or Servos('ideal')
-        self.sensors = sensors or Sensors(None, None)
+    def __init__(self, craft, wind_level='off'):
+        self.take(craft)
         self.out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.out.bind(('127.0.0.1', hb.OUTPUT_PORT))
         self.out.settimeout(0.05)
         self.fdm = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.n = 0                       # steps flown
+        self.n = 0                       # steps flown, never set back: it is the clock
         self.timeouts = 0
         self.ctrl = (0.0,) * 5           # throttle, roll, pitch, yaw, collective
         self.pulses = (0.0,) * 8         # servo outputs, us
@@ -282,6 +300,29 @@ class Simulator:
         self.replies = MspStream()
         self.status = None               # (armed, blocker names), once the firmware said so
         self.set_wind(wind_level)
+
+    def take(self, craft):
+        self.craft, self.heli, self.fw = craft, craft.heli, craft.fw
+        self.servos, self.sensors = craft.servos, craft.sensors
+
+    def drain(self):
+        """Outputs of a firmware that is gone: left in the queue they would delay all that follow."""
+        self.out.setblocking(False)
+        try:
+            while self.out.recv(256):
+                pass
+        except OSError:
+            pass
+        self.out.settimeout(0.05)
+
+    def change(self, craft):
+        """Another heli on the field, in the same place and wind."""
+        self.take(craft)
+        self.drain()
+        self.pulses, self.replies, self.status = (0.0,) * 8, MspStream(), None
+        self.fall_speed = 0.0
+        self.set_wind(self.wind_level)
+        self.reset('heli')
 
     @property
     def t(self):
@@ -310,6 +351,7 @@ class Simulator:
 
     def rebooted(self):
         """The firmware starts over: its replies and its switch history with it."""
+        self.drain()
         self.replies = MspStream()
         self.status = None
         self.ctrl = (0.0,) * 5
@@ -414,7 +456,7 @@ class Simulator:
         soc = max(0.0, 1.0 - heli.used_ah / heli.pack_capacity())
         armed, blockers = self.status or (0, None)      # None: the firmware has not said yet
         return {
-            't': round(self.t, 4),
+            't': round(self.t, 4), 'heli': self.craft.name,
             'pos': [round(heli.pos[0], 4), round(heli.pos[1], 4), round(-heli.pos[2], 4)],
             'vel': r3((heli.vel[0], heli.vel[1], -heli.vel[2])),
             'q': [round(x, 5) for x in heli.q],           # body FRD -> along, right, down
@@ -449,18 +491,22 @@ def warm_up(heli):
                 yield
 
 
-def fly(sim, gui, seconds=None):
+def boot(sim, gui):
+    """Start the firmware, and get the model up to speed meanwhile."""
+    sim.fw.boot()
+    if sys.implementation.name == 'pypy':
+        for _ in warm_up(sim.heli):
+            gui.publish(sim.state('boot', 1.0, True))
+
+
+def fly(sim, gui, hangar, seconds=None):
     """The real-time loop, until Ctrl-C (or for `seconds` of wall time)."""
-    fw = sim.fw
     start = time.perf_counter()
     due = start                          # when the next batch is due on the wall clock
     batch = 0
     paused_by_user = False
     speed, mark_wall, mark_n = 1.0, start, 0
-    fw.boot()
-    if sys.implementation.name == 'pypy':
-        for _ in warm_up(sim.heli):
-            gui.publish(sim.state('boot', speed, True))
+    boot(sim, gui)
     while seconds is None or time.perf_counter() - start < seconds:
         for name, value in gui.take_commands():
             if name == 'reset':
@@ -469,6 +515,21 @@ def fly(sim, gui, seconds=None):
                 sim.set_wind(value)
             elif name == 'pause':
                 paused_by_user = not paused_by_user
+            elif name == 'heli' and value != sim.craft.name:
+                sim.fw.shutdown()
+                sim.change(hangar.craft(value))
+                gui.config = hangar.page_config(sim.craft)
+                print('%s at %d rpm. Configuration: %s' % (sim.craft.title, sim.craft.rpm, sim.fw.rundir), flush=True)
+                paused_by_user = False
+                boot(sim, gui)
+            elif name == 'defaults':
+                sim.fw.shutdown()
+                sim.fw = sim.craft.fw = sim.fw.again()
+                sim.fw.forget()
+                sim.rebooted()
+                sim.reset('defaults')
+                sim.fw.boot()
+        fw = sim.fw
         if fw.error:
             gui.publish(sim.state('error', speed, True))
             raise RuntimeError(fw.error)
@@ -512,6 +573,8 @@ def commands_for(setup, heli, rpm, extra=()):
     if heli.tail_motor and not setup.get('dump'):
         cmds += ['set tail_rotor_mode = MOTORIZED']
     cmds += ['feature -RX_SERIAL', 'feature RX_MSP', 'map AETRC123',
+             # as the Configurator would leave them: calibrated (the model's sensor has no offset), named
+             'set acc_calibration = 0,0,0,1', 'set name = %s' % setup['name'],
              'aux 0 0 0 1700 2100 0 0', 'aux 1 1 1 1700 2100 0 0', 'aux 2 53 2 1700 2100 0 0']
     # rescue collectives in proportion to the hover collective, as heli_bridge --rescue
     hover = round(1000 * heli.coll_hover)
@@ -527,30 +590,89 @@ def commands_for(setup, heli, rpm, extra=()):
     return cmds + list(extra)
 
 
-def page_config(name, setup, heli, rpm):
-    """What the page needs to draw the heli and to place the pilot."""
-    size = heli.rotor_radius
-    # The fitted helis have no geometry of their own: they wear the FBL 700's, at their size
-    airframe = getattr(heli, 'airframe', None)
-    shape = airframe or read_airframe('fbl700')
-    return {
-        'airframe': shape, 'ownShape': airframe is not None,
-        'scale': size / shape['main_rotor']['radius'], 'cg': list(getattr(heli, 'cg', (0.0, 0.0, heli.cg_height))),
-        'heli': name, 'name': setup['name'], 'rpm': rpm, 'radius': size,
-        'tailMotor': bool(heli.tail_motor),
-        'blades': 3 if name == 'stratos200' else 2, 'gear': heli.gear,
-        # behind the heli (tail-in), further away for a bigger one
-        'pilot': {'along': -(3.0 + 7.0 * size), 'side': 0.0},
-        'pypy': sys.implementation.name == 'pypy',
-        'windLevels': list(WINDS), 'configurator': 'tcp://127.0.0.1:%d' % hb.uart_port(2),
-    }
+def shape_of(heli):
+    """What the page draws. The fitted helis have no geometry of their own: they wear the
+    airframe that is closest, at their size."""
+    if hasattr(heli, 'airframe'):
+        return heli.airframe
+    if heli.tail_motor:
+        return read_airframe('stratos200')
+    return read_airframe('fbl500' if heli.rotor_radius < 0.65 else 'fbl700')
+
+
+class Craft:
+    """One heli ready to fly: its model, its firmware and what the two need."""
+
+    def __init__(self, name, setup, elf, a, own=None):
+        """a: the command line. own: the same for the heli it names, whose headspeed and extra
+        commands it gives; None for the others."""
+        self.name, self.title = name, setup['name']
+        # frame signs as heli_bridge.main: the mixer's pitch and yaw are opposite to FRD
+        self.heli = load_model(setup['model'], sign_roll=1.0, sign_pitch=-1.0, sign_yaw=-1.0)
+        self.rpm = (own and own.headspeed) or setup.get('rpm') or round(self.heli.nominal_w * 60 / (2 * math.pi))
+        rundir = os.path.abspath(os.path.join(a.dir, name))
+        os.makedirs(rundir, exist_ok=True)
+        self.fw = Firmware(elf, rundir, commands_for(setup, self.heli, self.rpm, own.cli if own else ()))
+        self.servos = Servos(a.servos)
+        self.sensors = Sensors(a.gyro_chip, a.vibration, gear_ratio=self.heli.gear)
+
+
+class Hangar:
+    """The helis the page can choose from."""
+
+    def __init__(self, elf, a):
+        self.elf, self.a = elf, a
+        self.configurator = None         # the address it opens at, once it is served
+
+    def craft(self, name):
+        if name == self.first_name:
+            return Craft(name, self.first_setup, self.elf, self.a, self.a)
+        return Craft(name, HELIS[name], self.elf, self.a)
+
+    def first(self):
+        """The heli of the command line; ValueError if there is none like it."""
+        spec = self.a.heli
+        if spec not in HELIS and resolve(spec) is None:
+            raise ValueError('no heli or parameter file %s (helis: %s)' % (spec, ', '.join(HELIS)))
+        self.first_name = os.path.splitext(os.path.basename(spec))[0]
+        self.first_setup = HELIS.get(spec) or dict(name=os.path.basename(spec), model=spec)
+        craft = self.craft(self.first_name)
+        if self.a.fresh or self.a.headspeed or self.a.cli:
+            craft.fw.forget()            # now only: coming back to it keeps what was changed since
+        return craft
+
+    @property
+    def choices(self):
+        """What the page may ask for."""
+        return [n for n, h in HELIS.items() if h.get('size') or n == self.first_name] + (
+            [] if self.first_name in HELIS else [self.first_name])
+
+    def page_config(self, craft):
+        """What the page needs to draw the heli and to place the pilot."""
+        heli, shape = craft.heli, shape_of(craft.heli)
+        size = heli.rotor_radius
+        setups = {**HELIS, self.first_name: self.first_setup}
+        return {
+            'airframe': shape, 'scale': size / shape['main_rotor']['radius'],
+            'cg': list(getattr(heli, 'cg', (0.0, 0.0, heli.cg_height))),
+            'sink': heli.skid_deflection,         # of the model's landing gear under the weight
+            'heli': craft.name, 'name': craft.title, 'rpm': craft.rpm, 'radius': size,
+            'tailMotor': bool(heli.tail_motor),
+            'blades': shape['main_rotor']['blades'], 'gear': heli.gear,
+            # behind the heli (tail-in), further away for a bigger one
+            'pilot': {'along': -(3.0 + 7.0 * size), 'side': 0.0},
+            'pypy': sys.implementation.name == 'pypy', 'windLevels': list(WINDS),
+            'helis': [{'id': n, 'name': setups[n]['name'], 'size': setups[n].get('size', ''),
+                       'about': setups[n].get('about', '')} for n in self.choices],
+            'configurator': {'url': self.configurator, 'address': 'tcp://127.0.0.1:%d' % hb.uart_port(2)},
+        }
 
 
 def main():
     ap = argparse.ArgumentParser(description='Fly the heli model by hand on the Rotorflight SITL.')
     ap.add_argument('elf', help='rotorflight_SITL.elf (make TARGET=SITL in the firmware)')
     ap.add_argument('--heli', default='fbl700', metavar='HELI|FILE',
-                    help='%s, or a model parameter file (heli_model.load_model)' % ', '.join(HELIS))
+                    help='at the start; the page changes it. %s, or a model parameter file (heli_model.load_model)' % ', '.join(HELIS))
     ap.add_argument('--headspeed', type=int, metavar='RPM', help='governor headspeed instead of the heli\'s own')
     ap.add_argument('--wind', choices=sorted(WINDS), default='off', help='at the start; the page changes it in flight')
     ap.add_argument('--servos', choices=sorted(SERVO_TYPES), default='ideal', help='servo dynamics (servos.py)')
@@ -558,8 +680,10 @@ def main():
     ap.add_argument('--gyro-chip', metavar='CHIP', help='gyro and accelerometer noise (as heli_bridge.py)')
     ap.add_argument('--cli', action='append', default=[], metavar='COMMAND',
                     help='extra CLI command for the first configuration (repeatable)')
-    ap.add_argument('--dir', metavar='DIR', help='run directory with the configuration (default work/<heli>)')
+    ap.add_argument('--dir', metavar='DIR', default=WORK, help='where every heli keeps its configuration, in DIR/<heli> (default work/)')
     ap.add_argument('--fresh', action='store_true', help='throw the stored configuration away and start over')
+    ap.add_argument('--configurator', metavar='URL', default=CONFIGURATOR,
+                    help='web build of the Configurator that the page opens (%(default)s)')
     ap.add_argument('--port', type=int, default=DEFAULT_PORT + hb.PORT_OFFSET, help='of the page (%(default)s)')
     ap.add_argument('--no-pypy', action='store_true', help='stay on this Python even if there is a PyPy')
     ap.add_argument('--no-browser', action='store_true', help='do not open the page')
@@ -568,52 +692,40 @@ def main():
     if not a.no_pypy:
         use_pypy()
 
-    setup = HELIS.get(a.heli)
-    if setup is None:
-        if resolve(a.heli) is None:
-            ap.error('--heli: no heli or parameter file %s (helis: %s)' % (a.heli, ', '.join(HELIS)))
-        setup = dict(name=os.path.basename(a.heli), model=a.heli)
     elf = os.path.abspath(a.elf)
     if not os.path.isfile(elf):
         ap.error('no such file: %s' % elf)
-    # frame signs as heli_bridge.main: the mixer's pitch and yaw are opposite to FRD
+    hangar = Hangar(elf, a)
     try:
-        heli = load_model(setup['model'], sign_roll=1.0, sign_pitch=-1.0, sign_yaw=-1.0)
+        craft = hangar.first()
     except (ValueError, TypeError) as e:
         ap.error('--heli: %s' % e)
-    rpm = a.headspeed or setup.get('rpm') or round(heli.nominal_w * 60 / (2 * math.pi))
-    name = os.path.splitext(os.path.basename(a.heli))[0]
-
-    rundir = os.path.abspath(a.dir or os.path.join(WORK, name))
-    os.makedirs(rundir, exist_ok=True)
-    commands = commands_for(setup, heli, rpm, a.cli)
-    fw = Firmware(elf, rundir, commands)
-    if a.fresh or (os.path.isfile(fw.configured) and (a.headspeed or a.cli)):
-        # only this tool's own marker and the SITL's store: the blackbox flash stays
-        for f in ('configured', 'eeprom.bin'):
-            if os.path.exists(os.path.join(rundir, f)):
-                os.remove(os.path.join(rundir, f))
-
-    gui = GuiServer(page_config(name, setup, heli, rpm),
-                    {'reset': None, 'pause': None, 'wind': tuple(WINDS)}, port=a.port)
+    gui = GuiServer(hangar.page_config(craft),
+                    {'reset': None, 'pause': None, 'wind': tuple(WINDS), 'heli': tuple(hangar.choices),
+                     'defaults': None}, port=a.port)
     gui.start()
-    print('%s at %d rpm. Flying field: %s' % (setup['name'], rpm, gui.url))
-    print('Configurator: tcp://127.0.0.1:%d. Configuration: %s. Ctrl-C ends.' % (hb.uart_port(2), rundir), flush=True)
-    sim = Simulator(heli, fw, a.wind, Servos(a.servos),
-                    Sensors(a.gyro_chip, a.vibration, gear_ratio=heli.gear))
+    print('%s at %d rpm. Flying field: %s' % (craft.title, craft.rpm, gui.url))
+    print('Configurator: tcp://127.0.0.1:%d. Configuration: %s. Ctrl-C ends.'
+          % (hb.uart_port(2), craft.fw.rundir), flush=True)
+    sim = Simulator(craft, a.wind)
+    configurator = WebConfigurator(os.path.join(a.dir, 'configurator'), hb.uart_port(2),
+                                   lambda: sim.fw.ready and not sim.fw.exited, gui.port + 1, a.configurator)
+    configurator.start()
+    hangar.configurator = configurator.url
+    gui.config = hangar.page_config(craft)
     if not a.no_browser:
         webbrowser.open(gui.url)
     raise_priority()
     code = 0
     try:
-        fly(sim, gui, a.seconds)
+        fly(sim, gui, hangar, a.seconds)
     except KeyboardInterrupt:
         pass
     except RuntimeError as e:
         print('ERROR:', e)
         code = 1
     finally:
-        fw.shutdown()
+        sim.fw.shutdown()
         gui.stop()
     print('%.0f s flown, %d steps without reply' % (sim.t, sim.timeouts))
     return code

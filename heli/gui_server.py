@@ -61,17 +61,15 @@ def parse_input(message):
             [max(0, min(2 if name == 'motor' else 1, v)) for name, v in zip(SWITCHES, sw)])
 
 
-class _Handler(BaseHTTPRequestHandler):
+class LocalHandler(BaseHTTPRequestHandler):
+    """HTTP and WebSocket for this computer only."""
     protocol_version = 'HTTP/1.1'
     # Nagle plus delayed ACKs would hold small stream messages back for 40 ms.
     disable_nagle_algorithm = True
+    max_message = MAX_BODY              # of a WebSocket message
 
     def log_message(self, *_):
         pass
-
-    @property
-    def gui(self):
-        return self.server.gui
 
     def _reply(self, status, body=b'', content_type='text/plain; charset=utf-8'):
         self.send_response(status)
@@ -83,10 +81,59 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _is_local(self):
         """Refuses other sites' pages (Origin) and DNS rebinding (Host)."""
-        hosts = self.gui.allowed_hosts
+        hosts = self.server.allowed_hosts
         origin = self.headers.get('Origin')
         return (self.headers.get('Host') in hosts
                 and (origin is None or origin in {'http://%s' % h for h in hosts}))
+
+    # --- WebSocket (RFC 6455), as much of it as small messages in one frame each need
+
+    def _accept_websocket(self):
+        """Answers the handshake; False if it is none (and then answered)."""
+        key = self.headers.get('Sec-WebSocket-Key')
+        if self.headers.get('Upgrade', '').lower() != 'websocket' or not key:
+            self._reply(400, b'a WebSocket is expected here')
+            return False
+        accept = base64.b64encode(hashlib.sha1(key.strip().encode() + WS_GUID).digest()).decode()
+        self.send_response(101)
+        self.send_header('Upgrade', 'websocket')
+        self.send_header('Connection', 'Upgrade')
+        self.send_header('Sec-WebSocket-Accept', accept)
+        self.end_headers()
+        self.close_connection = True
+        self._ws_lock = threading.Lock()
+        return True
+
+    def _ws_send(self, opcode, data):
+        size = bytes([len(data)]) if len(data) < 126 else struct.pack('>BH', 126, len(data))
+        with self._ws_lock:
+            self.connection.sendall(bytes([0x80 | opcode]) + size + data)
+
+    def _ws_read(self):
+        head = self._exactly(2)
+        size = head[1] & 0x7F
+        if not head[0] & 0x80 or not head[1] & 0x80:
+            raise ValueError('fragmented or unmasked frame')
+        if size == 126:
+            size = struct.unpack('>H', self._exactly(2))[0]
+        if size > self.max_message:
+            raise ValueError('frame too long')
+        mask = self._exactly(4)
+        data = self._exactly(size)
+        return head[0] & 0x0F, bytes(b ^ mask[i & 3] for i, b in enumerate(data))
+
+    def _exactly(self, n):
+        data = self.rfile.read(n)
+        if len(data) != n:
+            raise EOFError
+        return data
+
+
+class _Handler(LocalHandler):
+
+    @property
+    def gui(self):
+        return self.server.gui
 
     def do_GET(self):
         if not self._is_local():
@@ -126,19 +173,9 @@ class _Handler(BaseHTTPRequestHandler):
         except OSError:
             pass      # the browser went away
 
-    # --- WebSocket (RFC 6455), as much of it as one small JSON message per frame needs
-
     def _websocket(self):
-        key = self.headers.get('Sec-WebSocket-Key')
-        if self.headers.get('Upgrade', '').lower() != 'websocket' or not key:
-            return self._reply(400, b'a WebSocket is expected here')
-        accept = base64.b64encode(hashlib.sha1(key.strip().encode() + WS_GUID).digest()).decode()
-        self.send_response(101)
-        self.send_header('Upgrade', 'websocket')
-        self.send_header('Connection', 'Upgrade')
-        self.send_header('Sec-WebSocket-Accept', accept)
-        self.end_headers()
-        self.close_connection = True
+        if not self._accept_websocket():
+            return
         pilot = self.gui.new_pilot(self.connection)
         try:
             while not self.gui.stopping:
@@ -147,32 +184,13 @@ class _Handler(BaseHTTPRequestHandler):
                     if not self.gui.pilot_message(pilot, payload):
                         return
                 elif opcode == 9:                       # ping -> pong
-                    self.connection.sendall(bytes([0x8A, len(payload)]) + payload)
+                    self._ws_send(10, payload)
                 elif opcode != 10:                      # close, or nothing a stick message uses
                     return
         except (OSError, EOFError, ValueError):
             pass
         finally:
             self.gui.pilot_gone(pilot)
-
-    def _ws_read(self):
-        head = self._exactly(2)
-        size = head[1] & 0x7F
-        if not head[0] & 0x80 or not head[1] & 0x80:
-            raise ValueError('fragmented or unmasked frame')
-        if size == 126:
-            size = struct.unpack('>H', self._exactly(2))[0]
-        if size > MAX_BODY:
-            raise ValueError('frame too long')
-        mask = self._exactly(4)
-        data = self._exactly(size)
-        return head[0] & 0x0F, bytes(b ^ mask[i & 3] for i, b in enumerate(data))
-
-    def _exactly(self, n):
-        data = self.rfile.read(n)
-        if len(data) != n:
-            raise EOFError
-        return data
 
     def do_POST(self):
         if not self._is_local():
@@ -195,14 +213,18 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
 
-class _Server(ThreadingHTTPServer):
+class LocalServer(ThreadingHTTPServer):
     daemon_threads = True
     # On Windows SO_REUSEADDR lets a second simulator share the port silently.
     allow_reuse_address = os.name != 'nt'
 
+    def __init__(self, port, handler):
+        super().__init__(('127.0.0.1', port), handler)
+        self.allowed_hosts = {'%s:%d' % (name, self.server_address[1]) for name in ('127.0.0.1', 'localhost')}
+
 
 class GuiServer:
-    def __init__(self, config, commands, port=DEFAULT_PORT, host='127.0.0.1'):
+    def __init__(self, config, commands, port=DEFAULT_PORT):
         """commands: name -> allowed values, or None for a command without one."""
         self.config = config
         self.commands = commands
@@ -214,11 +236,10 @@ class GuiServer:
         self._pilot_lock = threading.Lock()
         self._pilot = None              # the connection that has the sticks
         self._input = None              # (time, axes, switches)
-        self._server = _Server((host, port), _Handler)
+        self._server = LocalServer(port, _Handler)
         self._server.gui = self
         self.port = self._server.server_address[1]
-        self.allowed_hosts = {'%s:%d' % (name, self.port) for name in ('127.0.0.1', 'localhost')}
-        self.url = 'http://%s:%d/' % (host, self.port)
+        self.url = 'http://127.0.0.1:%d/' % self.port
         self._thread = threading.Thread(target=self._server.serve_forever, name='gui', daemon=True)
 
     def start(self):

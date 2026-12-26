@@ -1,0 +1,23 @@
+{
+ "description": "Stratos 200: 200 size, direct drive, motorized tail, three blades, 4S. For the drawing only",
+ "notes": [
+  "The physics of this heli are fitted from its flight logs (heli/presets/stratos200.json); this file",
+  "only tells the page (gui/js/fbl.js) how to draw it, in the axes and units of fbl700.json. Rotor",
+  "radius and blades are the heli's, the rest is typical of the size. There are no masses here."
+ ],
+ "shape": {"scale": 0.32, "label": "200", "colors": ["#f4f5f7", "#e23127", "#1d2430"], "direct_drive": true, "tail_motor": true},
+ "main_rotor": {"blades": 3, "radius": 0.210, "root": 0.037, "chord": 0.021, "hub_z": 0.119, "collective_deg": 12.0, "cyclic_deg": 12.0},
+ "tail_rotor": {"blades": 2, "radius": 0.034, "root": 0.006, "chord": 0.008, "x": -0.235, "y": -0.014, "z": 0.063, "ratio": 1.0, "pitch_deg": 0.0},
+ "drive": {"gear_ratio": 1.0},
+ "battery": {"cells": 4, "capacity_ah": 0.85},
+ "skids": {"x": [0.050, -0.046], "y": 0.036},
+ "parts": [
+  {"name": "battery",         "at": [ 0.044,  0.000, 0.038], "size": [0.062, 0.027, 0.024]},
+  {"name": "motor",           "at": [ 0.000,  0.000, 0.052], "size": [0.026, 0.026, 0.017]},
+  {"name": "esc",             "at": [ 0.064,  0.000, 0.066], "size": [0.028, 0.015, 0.007]},
+  {"name": "servo rear",      "at": [-0.018, -0.001, 0.0755], "size": [0.006, 0.009, 0.012]},
+  {"name": "servo right",     "at": [ 0.0115, 0.0055, 0.0755], "size": [0.006, 0.009, 0.012]},
+  {"name": "servo left",      "at": [ 0.0115,-0.0055, 0.0755], "size": [0.006, 0.009, 0.012]},
+  {"name": "flybarless unit", "at": [-0.030,  0.000, 0.0375], "size": [0.016, 0.009, 0.004]}
+ ]
+}

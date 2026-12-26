@@ -9,21 +9,27 @@ const MODES = ["pilot", "chase", "inspect"];
 // The RC pilot's eye (fixed on the field, turning after the aircraft), a chase camera that
 // follows the flight path, and a close look that the mouse turns (drag) and moves (wheel).
 export class Cameras {
-  constructor(pilot, radius, canvas) {
+  constructor(canvas) {
     this.camera = new THREE.PerspectiveCamera(40, 1, 0.05, 9000);
-    this.pilotEye = new THREE.Vector3(pilot.side, EYE_HEIGHT_M, -pilot.along);
-    this.span = 2 * radius;
-    this.chase = 1.5 + 4 * radius;         // m behind the heli
+    this.pilotEye = new THREE.Vector3();
     this.mode = "pilot";
     this.autoZoom = true;
     this.fov = NORMAL_FOV_DEG;
     this.heading = new THREE.Vector3(0, 0, -1);
-    this.snap = true;
-    this.orbit = { turn: 0.8, tilt: 0.35, distance: 1.5 * radius };
-    this.bindMouse(canvas, radius);
+    this.orbit = { turn: 0.8, tilt: 0.35, distance: 1 };
+    this.bindMouse(canvas);
   }
 
-  bindMouse(canvas, radius) {
+  setHeli(pilot, radius) {
+    this.pilotEye.set(pilot.side, EYE_HEIGHT_M, -pilot.along);
+    this.radius = radius;
+    this.span = 2 * radius;
+    this.chase = 1.5 + 4 * radius;         // m behind the heli
+    this.orbit.distance = 1.5 * radius;
+    this.snap = true;
+  }
+
+  bindMouse(canvas) {
     canvas.addEventListener("pointerdown", (event) => canvas.setPointerCapture(event.pointerId));
     canvas.addEventListener("pointermove", (event) => {
       if (this.mode !== "inspect" || !event.buttons) return;
@@ -33,7 +39,7 @@ export class Cameras {
     canvas.addEventListener("wheel", (event) => {
       if (this.mode !== "inspect") return;
       event.preventDefault();
-      this.orbit.distance = Math.min(8 * radius, Math.max(0.25 * radius, this.orbit.distance * Math.exp(event.deltaY * 0.001)));
+      this.orbit.distance = Math.min(8 * this.radius, Math.max(0.25 * this.radius, this.orbit.distance * Math.exp(event.deltaY * 0.001)));
     }, { passive: false });
   }
 

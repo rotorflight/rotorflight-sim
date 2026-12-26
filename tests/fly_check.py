@@ -10,12 +10,15 @@ and the next one), in real time, about a minute:
 
   flight   arm, spool up, lift off, hover, every stick's direction, pause without a pilot,
            a crash, the reset and arming again
-  server   what the web server serves and refuses, one pilot at a time, and a firmware
-           reboot as the Configurator's "Save and Reboot" does it
+  server   what the web server serves and refuses, one pilot at a time, a firmware reboot as
+           the Configurator's "Save and Reboot" does it, changing the heli and restoring its
+           settings, and the way to the Configurator (a stand-in for its web build)
 """
 import argparse
 import base64
+import functools
 import http.client
+import http.server
 import json
 import math
 import os
@@ -32,6 +35,7 @@ sys.path.insert(0, os.path.join(ROOT, 'heli'))
 from gui_server import WS_REPLACED, parse_input  # noqa: E402
 from heli_bridge import msp_frame  # noqa: E402
 
+MSP_FC_VARIANT = 2
 MSP_REBOOT = 68
 
 
@@ -89,24 +93,32 @@ class Page:
                 pass
         threading.Thread(target=run, daemon=True).start()
 
-    def take_sticks(self):
+    def websocket(self, path):
+        """(socket, answer) of a WebSocket handshake."""
         s = socket.create_connection(('127.0.0.1', self.port), timeout=5)
         key = base64.b64encode(os.urandom(16)).decode()
-        s.sendall(('GET /rc HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
-                   'Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n' % (self.port, key)).encode())
+        s.sendall(('GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
+                   'Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n' % (path, self.port, key)).encode())
         head = b''
         while b'\r\n\r\n' not in head:
-            head += s.recv(1024)
+            head += s.recv(1)
+        return s, head
+
+    @staticmethod
+    def frame(opcode, data):
+        mask = os.urandom(4)
+        return bytes([0x80 | opcode, 0x80 | len(data)]) + mask + bytes(b ^ mask[i & 3] for i, b in enumerate(data))
+
+    def take_sticks(self):
+        s, head = self.websocket('/rc')
         self.ws = s
 
         def send():
             while self.open:
                 if self.sending:
                     text = json.dumps({'axes': self.axes, 'sw': self.sw}).encode()
-                    mask = os.urandom(4)
                     try:
-                        s.sendall(bytes([0x81, 0x80 | len(text)]) + mask
-                                  + bytes(b ^ mask[i & 3] for i, b in enumerate(text)))
+                        s.sendall(self.frame(1, text))
                     except OSError:
                         return
                 time.sleep(0.01)
@@ -148,7 +160,7 @@ class Sim:
         self.log = open(os.path.join(self.dir.name, 'fly_check.log'), 'w+')
         self.proc = subprocess.Popen(
             [sys.executable, os.path.join(ROOT, 'heli', 'fly.py'), elf, '--no-browser', '--port', str(self.port),
-             '--dir', self.dir.name, '--seconds', '100', *args],
+             '--dir', self.dir.name, '--seconds', '150', *args],
             env=dict(os.environ, SITL_INSTANCE=str(instance)), stdout=self.log, stderr=subprocess.STDOUT)
         self.page = Page(self.port)
         end = time.time() + 10
@@ -181,6 +193,53 @@ class Sim:
             self.proc.kill()
         self.log.close()
         self.dir.cleanup()
+
+
+class WebBuild:
+    """A stand-in for the Configurator's web build on its site."""
+
+    def __init__(self):
+        self.dir = tempfile.TemporaryDirectory(prefix='fly-check-web-')
+        os.makedirs(os.path.join(self.dir.name, 'master', 'assets'))
+        for name, text in (('index.html', '<html><head><title>x</title></head></html>'), ('service-worker.js', '// 1'),
+                           ('assets/a.js', 'let a;')):
+            with open(os.path.join(self.dir.name, 'master', name), 'w') as f:
+                f.write(text)
+        quiet = type('Quiet', (http.server.SimpleHTTPRequestHandler,), {'log_message': lambda *_: None})
+        self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(quiet, directory=self.dir.name))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = 'http://127.0.0.1:%d/master/' % self.server.server_address[1]
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def configurator(check, page, web):
+    """The Configurator's own server: its files, also without its site, and its serial port."""
+    url = json.loads(page.request('GET', '/config')[2])['configurator']['url']
+    c = Page(int(url.split(':')[2].split('/')[0]))
+    status, kind, body = c.request('GET', '/master/')
+    check('the Configurator is served, with the serial port ahead of it', status == 200 and kind.startswith('text/html')
+          and b'<head><script src="/serial-port.js">' in body and c.request('GET', '/serial-port.js')[0] == 200)
+    check('and its files', c.request('GET', '/master/assets/a.js')[2] == b'let a;')
+    check('but no others', all(c.request('GET', p)[0] == 404 for p in (
+        '/master/../fly_check.log', '/master/..%2f..%2ffly_check.log', '/master//etc/hosts', '/master/assets/none.js', '/x')))
+    check("not to another site's page", c.request('GET', '/serial', headers={
+        'Origin': 'http://example.com', 'Upgrade': 'websocket', 'Sec-WebSocket-Key': 'x'})[0] == 403)
+    check('the flight controller is announced', c.request('GET', '/ready')[2] == b'true')
+    s, _ = c.websocket('/serial')
+    with s:
+        s.settimeout(5)
+        s.sendall(c.frame(2, msp_frame(MSP_FC_VARIANT)))
+        got = b''
+        while len(got) < 10:
+            head = s.recv(2)
+            got += s.recv(head[1])
+        check('and answers through the serial port', got[:9] == b'$M>\x04\x02RTFL', repr(got))
+    web.close()
+    check('without its site the kept files are served', c.request('GET', '/master/')[2] == body
+          and c.request('GET', '/master/assets/a.js')[0] == 200)
 
 
 def flight(check, elf, instance, heli):
@@ -267,7 +326,8 @@ def server(check, elf, instance, heli):
           parse_input('{"axes": [2, 0, 0, -5], "sw": [1, 7, 0, 0]}') == ([1.0, 0.0, 0.0, -1.0], [1, 2, 0, 0])
           and all(parse_input(m) is None for m in ('', '[]', '{"axes": [0], "sw": []}', '{"axes": 1}',
                                                    '{"axes": [NaN, 0, 0, 0], "sw": [0, 0, 0, 0]}')))
-    sim = Sim(elf, instance, '--heli', heli)
+    web = WebBuild()
+    sim = Sim(elf, instance, '--heli', heli, '--configurator', web.url)
     try:
         page = sim.page
         status, kind, body = page.request('GET', '/')
@@ -283,7 +343,7 @@ def server(check, elf, instance, heli):
         check('a foreign host name is refused',
               page.request('GET', '/stream', headers={'Host': 'example.com'})[0] == 403)
         check('unknown commands are refused', page.command('format') == 400
-              and page.command('wind', 'hurricane') == 400 and page.request('POST', '/cmd', '{')[0] == 400
+              and page.command('wind', 'hurricane') == 400 and page.command('heli', '../m7r') == 400 and page.request('POST', '/cmd', '{')[0] == 400
               and page.request('POST', '/cmd', 'x' * 5000)[0] == 400)
 
         ready = page.wait(lambda s: s['fc'] == 'ok' and s['t'] > 1.0, 45)
@@ -303,6 +363,8 @@ def server(check, elf, instance, heli):
               str(page.close_code))
         second.open = False
 
+        configurator(check, page, web)
+
         # the Configurator on UART2: save and reboot
         uart2 = 5762 + 10 * instance
         with socket.create_connection(('127.0.0.1', uart2), timeout=3) as c:
@@ -313,6 +375,27 @@ def server(check, elf, instance, heli):
         t = page.state['t']
         s = page.wait(lambda s: s['fc'] == 'ok' and s['t'] > t + 0.5 and s['blockers'] is not None, 20)
         check('and the flight goes on after it', s is not None)
+
+        # another heli: its own model, picture and settings; back again: the settings are kept
+        config = json.loads(page.request('GET', '/config')[2])
+        check('the page offers a 200, a 500 and a 700',
+              {'200', '500', '700'} <= {h['size'] for h in config['helis']}, str([h['id'] for h in config['helis']]))
+        other = next(h['id'] for h in config['helis'] if h['id'] != config['heli'] and h['size'])
+        eeprom = os.path.join(sim.dir.name, config['heli'], 'eeprom.bin')
+        with open(eeprom, 'rb') as f:
+            before = f.read()
+        for name in (other, config['heli']):
+            page.command('heli', name)
+            s = page.wait(lambda s: s['heli'] == name and s['fc'] == 'ok' and s['blockers'] is not None, 30)
+            now = json.loads(page.request('GET', '/config')[2])
+            check('changes to %s' % name, s is not None and now['heli'] == name, '%s, %.2f m' % (now['name'], now['radius']))
+        with open(eeprom, 'rb') as f:
+            check('and its settings are still there', f.read() == before)
+        os.remove(eeprom)                 # stands for settings that were changed
+        resets = page.state['resets']
+        page.command('defaults')
+        s = page.wait(lambda s: s['resets'] > resets and s['fc'] == 'ok' and s['blockers'] is not None, 30)
+        check('restores the original settings', s is not None and s['why'] == 'defaults' and os.path.exists(eeprom))
         check('fly.py still runs', sim.proc.poll() is None)
     finally:
         sim.close()

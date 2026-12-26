@@ -76,6 +76,7 @@ class PhysicalHeli(Heli):
         a = self.airframe = read_airframe(airframe)
         mr, tr, drive, pack, aero = (a[k] for k in ('main_rotor', 'tail_rotor', 'drive', 'battery', 'aero'))
         self.mass, self.cg, self.inertia = mass_properties(a)
+        size = a.get('shape', {}).get('scale', 1.0)                       # of the 700's
         ixx, iyy, izz, ixz = self.inertia
         self.inv_det = 1.0 / (ixx * izz - ixz * ixz)
 
@@ -120,7 +121,7 @@ class PhysicalHeli(Heli):
         self.kt = 60.0 / (2 * math.pi * drive['motor_kv'])                # N m / A = V s
         self.r_motor, self.i0 = drive['motor_resistance'], drive['no_load_current']
         self.efficiency = drive['gear_efficiency']
-        self.rotor_j = (self.blades * self.blade_i + 2.0e-4
+        self.rotor_j = (self.blades * self.blade_i + 2.0e-4 * size ** 5              # with the head
                         + drive['motor_inertia'] * drive['gear_ratio'] ** 2)
         self.cda = aero['drag_area']
 
@@ -130,8 +131,8 @@ class PhysicalHeli(Heli):
                          sign_roll=sign_roll, sign_pitch=sign_pitch, sign_yaw=sign_yaw)
         body = lambda x, y, z: (x - self.cg[0], y - self.cg[1], self.cg[2] - z)      # airframe -> body FRD
         self.skid_points = [body(x, s * self.skid_y, 0.0) for x in a['skids']['x'] for s in (1, -1)]
-        self.skid_points += [body(0.0, 0.0, self.hub_height), body(0.40, 0.0, 0.17),
-                             body(aero['fin']['x'], 0.0, 0.035)]                     # head, nose, fin tip
+        self.skid_points += [body(0.0, 0.0, self.hub_height), body(0.40 * size, 0.0, 0.17 * size),
+                             body(aero['fin']['x'], 0.0, 0.035 * size)]              # head, nose, fin tip
         self.hub_at = body(0.0, 0.0, self.hub_height)
         self.tail_at = body(tr['x'], tr['y'], tr['z'])
         self.cp_at = body(*aero['pressure_centre'])
