@@ -10,8 +10,12 @@
    2.0
   ],
   "motor_poles": 24,
-  "v_hover": 3.8,
+  "v_hover": 4.34,
   "rotor_radius": 0.21,
+  "stall_limit": [
+   1.7,
+   3600.0
+  ],
   "hub_height": 0.15,
   "tail_motor": true,
   "Zcol": -15.419261006289307,
@@ -84,6 +88,7 @@
    "motor_poles": "heli file",
    "v_hover": "preset stratos200",
    "rotor_radius": "preset stratos200",
+   "stall_limit": "preset stratos200",
    "hub_height": "preset stratos200",
    "tail_motor": "heli file",
    "Zcol": "preset stratos200",

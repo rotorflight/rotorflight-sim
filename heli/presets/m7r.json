@@ -29,6 +29,7 @@
   "                 sticks); the inflow law with the Stratos' inflow share (72 %) gives",
   "                 0.273 at 1800 - the 1800 rpm 3D profile's calm moments read 0.280.",
   "                 Without velocity in the log, forward flight cannot be told from hover",
+  "  stall          6.1 g at 1800 rpm, for 62 mm wide blades on 5.3 kg (typical of a 700, not weighed)",
   "  pack           12S, 50.4 V full, 47 mOhm, ~4.5 Ah (4.9 V over 2.66 Ah)",
   "Closed-loop identification, replaying the cruise profile (1500 rpm, real 242-318 s)",
   "through the SITL with the header's gains and rates, collective rate 122 and a slow",
@@ -55,6 +56,10 @@
   "motor_poles": 10,
   "v_hover": 3.3,
   "rotor_radius": 0.79,
+  "stall_limit": [
+   6.1,
+   1800.0
+  ],
   "hub_height": 0.4,
   "ctrl_rpm_exp": 0.0,
   "Zcol": -35.921794871794866,

@@ -70,6 +70,7 @@ def mass_properties(airframe):
 
 class PhysicalHeli(Heli):
     thrust_inflow = None
+    stall_limit = None                 # every blade element stalls on its own
     tail_throttle = 0.0
 
     def __init__(self, airframe='fbl700', pack_temp=None, sign_roll=1.0, sign_pitch=1.0, sign_yaw=1.0):

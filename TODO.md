@@ -230,6 +230,28 @@ autorotation bailout and the governor's autorotation handling cannot be tested.
 - [x] Vortex ring state: the induced velocity follows Leishman's empirical fit between hover
       and the windmill brake - no power relief from the descent there. Its thrust
       fluctuations and roughness are not modelled
+- [ ] The vortex ring as a trap to train with (evaluated 2026-12-26, not started). Both kinds of
+      model have the average inflow only. Measured at a held sink rate, headspeed and hover
+      collective:
+      - thrust 0.90 g at 0.25 v_h of sink, 0.96 at 0.5, back at 1.0 from 0.75 v_h on: a slow
+        descent speeds up a little and then settles
+      - 25 % more collective gives +0.37 g in hover and still +0.34 to +0.37 g at 0.25-1.25 v_h
+        (`fbl700`, `bo105_700`). Pulling out always works; on a real heli it hardly helps
+      - nothing in the code shakes the heli or softens the cyclic there
+      - in a steep descent (2.5 v_h, `bo105_700`) the thrust swings between 1.4 and 3.1 g at 26 Hz
+        whatever the time step: the inflow follows the thrust at once and the thrust the inflow.
+        Look at this first, it is no modelled roughness
+
+      What it needs: one measure of how deep the rotor is in its ring, 0..1, from sink over v_h
+      (about 0.3 to 1.8, strongest near 1) and fading with forward speed (gone near 1 v_h), with a
+      lag of some rotor turns so that it builds up and lets go late. With it: less thrust per
+      collective, random thrust and roll/pitch moments of a few Hz (seeded, as `turb`), a softer
+      cyclic. The way out is then the real one, forward or sideways, and no longer collective.
+      The place is `Heli.update_inflow`, shared by the fitted and the computed helis; the
+      autorotation (beyond 2 v_h) must stay as it is.
+      Open: how strong. No log shows one. It needs a flight at height with accelerometer and vario
+      logged: vertical descents at 0.5, 1 and 1.5 v_h (2, 3 and 5 m/s for a 700), each once held on
+      collective and once left by flying forward. Until then a switch, off for the tests
 - [x] An autorotation check (`--autorotation land`): cut the throttle at height (governor
       AUTOROTATION), hold the headspeed on the collective, flare, land; and the bailout
       (`--autorotation bailout`, governor BAILOUT)

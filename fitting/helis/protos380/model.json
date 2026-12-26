@@ -5,6 +5,10 @@
   "motor_poles": 10,
   "v_hover": 3.5,
   "rotor_radius": 0.38,
+  "stall_limit": [
+   2.7,
+   2000.0
+  ],
   "hub_height": 0.19,
   "ctrl_rpm_exp": 1.261,
   "Zcol": -35.921794871794866,
@@ -77,6 +81,7 @@
    "motor_poles": "size prior (380 class, M7R dynamics)",
    "v_hover": "size prior (380 class, M7R dynamics)",
    "rotor_radius": "size prior (380 class, M7R dynamics)",
+   "stall_limit": "size prior (380 class, M7R dynamics)",
    "hub_height": "size prior (380 class, M7R dynamics)",
    "ctrl_rpm_exp": "fit 2026-11-09 (rate stage)",
    "Zcol": "size prior (380 class, M7R dynamics)",

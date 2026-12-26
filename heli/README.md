@@ -90,7 +90,8 @@ filter and 9.2 / 6.1 / 4.0 without it (CI runs both).
 
 **Inflow and autorotation.** The rotor's induced velocity follows momentum theory -
 climb, vortex ring (Leishman's fit), windmill brake, forward flight (Glauert, so
-translational lift) and ground effect - with the Pitt-Peters time constant. The thrust
+translational lift) and ground effect, which fades as flight or wind carries the wake away -
+with the Pitt-Peters time constant. The thrust
 takes the inflow through the blade-element law (`thrust_inflow`; the Blade 360 gets one
 too, 65 % inflow share of its 0.44 hover collective). In descent the rotor torque takes
 the change of induced power from hover, T (v_c + v_i) - T v_h: a steep descent drives the
@@ -98,6 +99,13 @@ rotor. Not in powered flight: there the rotor law (fitted from real flights for 
 presets) already holds the power, and counting the induced power again loaded the rotor
 twice. Rotor
 size and hover induced velocity (`rotor_radius`, `v_hover`) are typical values per size.
+
+**Blade stall.** The computed helis stall blade element by blade element. The fitted ones have a
+highest thrust (`stall_limit`, g at a rotor speed, growing with rpm^2): the thrust follows its
+straight line up to 85 % of it and then bends to it, so full collective at speed no longer pulls
+more than the blades can carry. It comes from the size of the blades and the weight, at the blade
+loading where the computed rotors level off (CT/sigma 0.12). No log shows a stall; the hardest pull
+of the Stratos 200's, 2.54 g, stays below its 2.75 g. The extra drag of stalled blades is not modelled.
 
 **Wind.** `--wind SPEED,FROM_DEG` blows a steady wind (the heli faces north), `--gust
 SIGMA_W` adds Dryden turbulence (MIL-F-8785C at low altitude: light ~0.5, moderate ~1.5

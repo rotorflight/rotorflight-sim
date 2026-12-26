@@ -10,6 +10,8 @@
   "  weight         372 g with its pack, weighed, 0.57 of the Bo105's: v_hover 3.28 m/s",
   "  thrust         the inflow share is the Bo105's 0.46, scaled by v_hover over tip speed: 0.313. The rest of the",
   "                 hover collective, 0.112, means that the Bo105's four blades have 1.35 times the area of these two",
+  "  stall          2.75 g at 4000 rpm, for 21 mm wide blades (the width is an estimate). The hardest pull in the log",
+  "                 is 2.54 g, below the straight-line law at any airspeed above some 10 m/s",
   "  rate gains     roll 7.5, pitch 6.9 rad/s per mixer input (0.4-2.5 Hz, setpoint as instrument; coherence 0.4)",
   "  tail motor     90 rad/s^2 per unit: 1.4 times the Bo105's (the same regression gives 104 against 54-118)",
   "Not from this log: flapping stiffness and time constant, stratos200.json's scaled to 4000 rpm. No held-out flight,",
@@ -26,6 +28,10 @@
   "motor_poles": 24,
   "v_hover": 3.28,
   "rotor_radius": 0.21,
+  "stall_limit": [
+   2.75,
+   4000.0
+  ],
   "hub_height": 0.12,
   "tail_motor": true,
   "Zcol": -23.0745,

@@ -15,6 +15,8 @@
   "                 3600 rpm (0.64) and 3300 rpm (0.715): a/wr^2 + b/wr, a 0.18, b 0.46",
   "  weight         653 g with a 3S 750 mAh pack, weighed: v_hover 4.34 m/s. That alone gives",
   "                 b = 0.45 (1.15 * 1.5 v_hover / tip speed, over 12 deg)",
+  "  stall          1.7 g at 3600 rpm: the bare heli's, for 1.35 times its blades (see there), this",
+  "                 weight and headspeed",
   "The heli has four blades. It flew these logs on 4S, so that is the pack here; fly.py flies",
   "it as weighed, on 3S.",
   "Closed-loop identification, replaying the flight's sticks through the SITL with the",
@@ -40,6 +42,10 @@
   "motor_poles": 24,
   "v_hover": 4.34,
   "rotor_radius": 0.21,
+  "stall_limit": [
+   1.7,
+   3600.0
+  ],
   "hub_height": 0.15,
   "tail_motor": true,
   "Zcol": -15.419261006289307,

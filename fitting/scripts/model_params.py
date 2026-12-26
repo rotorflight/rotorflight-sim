@@ -43,6 +43,9 @@ GATES = {'rotor_r2': 0.6, 'rotor_rel': 0.25, 'hover_rel': 0.10, 'coherence': 0.6
 # typical rotor radius (m) and hover induced velocity (m/s) per size class
 SIZES = {200: (0.21, 3.8), 380: (0.38, 3.5), 420: (0.41, 3.5), 450: (0.36, 3.4), 500: (0.52, 3.4),
          550: (0.60, 3.4), 600: (0.67, 3.3), 700: (0.79, 3.3), 800: (0.86, 3.3)}
+# blade stall per size class: the highest thrust in g at 2000 rpm (Heli.stall_limit) of two
+# blades of the usual size, e.g. 380 x 35, 510 x 48, 600 x 56, 700 x 62 mm, on the weight above
+STALLS = {200: 0.5, 380: 2.7, 420: 3.2, 450: 2.3, 500: 4.5, 550: 4.8, 600: 5.8, 700: 7.7, 800: 9.3}
 # pack capacity (Ah) and resistance (Ohm) per size class, when the heli file has none
 PACKS = {200: (0.85, 0.05), 380: (1.8, 0.03), 420: (2.2, 0.03), 450: (2.2, 0.03), 500: (3.3, 0.03),
          550: (3.3, 0.04), 600: (4.0, 0.04), 700: (4.5, 0.047), 800: (5.0, 0.047)}
@@ -69,7 +72,8 @@ def prior(heli, cells=None):
         p = copy.deepcopy(base.params)
         src = 'size prior (%s class, %s dynamics)' % (size or '?', base.__name__)
         R, vh = nearest(SIZES, size)
-        p['attrs'].update(rotor_radius=R, v_hover=vh, hub_height=round(0.5 * R, 3))
+        p['attrs'].update(rotor_radius=R, v_hover=vh, hub_height=round(0.5 * R, 3),
+                          stall_limit=[nearest(STALLS, size), 2000.0])
         ah, r = nearest(PACKS, size)
         p['args'].update(pack_ah=ah, pack_r=r)
         # without a rotor law of its own: the generic DC motor, not another heli's fit
