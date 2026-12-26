@@ -21,7 +21,7 @@ model in the page, so what is seen is what is computed.
   drive       motor from Kv, resistance and no-load current behind the ESC's lag, gear and
               one-way bearing; the pack of Heli
   airframe    drag areas along the three axes at the centre of pressure, in the rotor's
-              downwash; the tail fin
+              downwash; the tail fin and, if there is one, the stabilizer
 
 Not modelled: lead-lag and torsion of the blades, blade flexing, an unbalanced rotor, and the
 rotor's wake hitting the tail rotor.
@@ -131,13 +131,17 @@ class PhysicalHeli(Heli):
                          sign_roll=sign_roll, sign_pitch=sign_pitch, sign_yaw=sign_yaw)
         body = lambda x, y, z: (x - self.cg[0], y - self.cg[1], self.cg[2] - z)      # airframe -> body FRD
         self.skid_points = [body(x, s * self.skid_y, 0.0) for x in a['skids']['x'] for s in (1, -1)]
-        self.skid_points += [body(0.0, 0.0, self.hub_height), body(0.40 * size, 0.0, 0.17 * size),
-                             body(aero['fin']['x'], 0.0, 0.035 * size)]              # head, nose, fin tip
+        self.skid_points += [body(0.0, 0.0, self.hub_height)]                        # head, nose, fin tip
+        self.skid_points += [body(*p) for p in a.get('contacts', (
+            (0.40 * size, 0.0, 0.17 * size), (aero['fin']['x'], 0.0, 0.035 * size)))]
         self.hub_at = body(0.0, 0.0, self.hub_height)
         self.tail_at = body(tr['x'], tr['y'], tr['z'])
         self.cp_at = body(*aero['pressure_centre'])
         self.fin_at = body(aero['fin']['x'], 0.0, aero['fin']['z'])
         self.fin_k = 0.5 * RHO * aero['fin']['area'] * aero['fin']['lift_slope']
+        self.stabilizer = stab = aero.get('stabilizer')
+        if stab:
+            self.stab_at, self.stab_k = body(stab['x'], 0.0, stab['z']), 0.5 * RHO * stab['area']
         self.coll_hover = self.hover_collective()
         self.Zcol = -G / self.coll_hover
         self.reset()
@@ -352,6 +356,15 @@ class PhysicalHeli(Heli):
         mx += cy * az - cz * ay - sz * fin
         my += cz * ax - cx * az
         mz += cx * ay - cy * ax + sx * fin
+        if self.stabilizer:                            # in the downwash as well
+            ax_, _, az_ = self.stab_at
+            w_stab = w_air - q * ax_
+            v2 = u * u + w_stab * w_stab
+            if v2 > 0.01:
+                lift = -self.stab_k * v2 * math.copysign(
+                    min(1.2, self.stabilizer['lift_slope'] * abs(w_stab) / math.sqrt(v2)), w_stab)
+                fz += lift
+                my -= ax_ * lift
 
         # skids: per unit mass and inertia, as the parent's contact() gives them
         ixx, iyy, izz, ixz = self.inertia

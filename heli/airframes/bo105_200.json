@@ -1,0 +1,22 @@
+{
+ "description": "Stratos 200 in a Bo 105 fuselage. For the drawing only",
+ "notes": [
+  "Its physics are fitted from its flight logs (heli/presets/stratos200.json); this file only tells the page how to draw it:",
+  "bo105_700.json at the size of its rotor, three blades (its RPM filter is set for three), motorized tail. No masses here."
+ ],
+ "shape": {"scale": 0.2625, "label": "BO 105", "colors": ["#f3f4f6", "#d4231d", "#1f4fa3"], "fuselage": "bo105", "lift": 0.0305, "direct_drive": true, "tail_motor": true},
+ "skids": {"x": [0.0499, -0.0446], "y": 0.0541},
+ "main_rotor": {"blades": 3, "radius": 0.21, "root": 0.034, "chord": 0.021, "hub_z": 0.1281, "collective_deg": 12.0, "cyclic_deg": 12.0},
+ "tail_rotor": {"blades": 2, "radius": 0.034, "root": 0.006, "chord": 0.008, "x": -0.2557, "y": -0.0118, "z": 0.1213, "ratio": 1.0, "pitch_deg": 0.0},
+ "drive": {"gear_ratio": 1.0},
+ "battery": {"cells": 4, "capacity_ah": 0.85},
+ "parts": [
+  {"name": "battery", "at": [0.0361, 0.0, 0.0616], "size": [0.0509, 0.0221, 0.0197]},
+  {"name": "motor", "at": [0.0, 0.0, 0.0731], "size": [0.0213, 0.0213, 0.0139]},
+  {"name": "esc", "at": [0.0433, 0.0, 0.0835], "size": [0.023, 0.0123, 0.0057]},
+  {"name": "servo rear", "at": [-0.0148, -0.0008, 0.0924], "size": [0.0049, 0.0074, 0.0098]},
+  {"name": "servo right", "at": [0.0094, 0.0045, 0.0924], "size": [0.0049, 0.0074, 0.0098]},
+  {"name": "servo left", "at": [0.0094, -0.0045, 0.0924], "size": [0.0049, 0.0074, 0.0098]},
+  {"name": "flybarless unit", "at": [-0.0246, 0.0, 0.0612], "size": [0.0131, 0.0074, 0.0033]}
+ ]
+}

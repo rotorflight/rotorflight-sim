@@ -33,13 +33,15 @@ export class Panels {
 // The helis to choose from, the flown one marked.
 export function showHelis({ helis, heli }, onSelect) {
   const line = (className, textContent) => Object.assign(document.createElement("span"), { className, textContent });
-  $("heli-list").replaceChildren(...helis.map(({ id, name, size, about }) => {
+  const cards = (wanted) => helis.filter(({ kind }) => kind === wanted).map(({ id, name, size, about }) => {
     const button = document.createElement("button");
     button.append(line("size", size || name), ...(size ? [line("name", name)] : []), line("about", about));
     button.setAttribute("aria-pressed", String(id === heli));
     button.addEventListener("click", () => onSelect(id));
     return button;
-  }));
+  });
+  $("heli-list").replaceChildren(...cards("sport"));
+  $("scale-list").replaceChildren(...cards("scale"));
 }
 
 export function showBench({ configurator, name }) {

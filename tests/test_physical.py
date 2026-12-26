@@ -6,6 +6,7 @@ Without the firmware, standard library only:
 
     python3 -m unittest discover -s tests -p test_physical.py -v
 """
+import cmath
 import math
 import os
 import sys
@@ -49,7 +50,8 @@ class Pilot:
 class Body(unittest.TestCase):
 
     def test_mass_and_centre_of_gravity(self):
-        for name, low, high in (('fbl700', 4.5, 5.6), ('fbl500', 1.9, 2.4)):       # ready to fly
+        for name, low, high in (('fbl700', 4.5, 5.6), ('fbl500', 1.9, 2.4),         # ready to fly
+                                ('bo105_700', 8.0, 9.0), ('bo105_500', 2.7, 3.3)):
             with self.subTest(heli=name):
                 a = read_airframe(name)
                 m, cg, (ixx, iyy, izz, _) = mass_properties(a)
@@ -72,7 +74,7 @@ class Body(unittest.TestCase):
             self.assertAlmostEqual(got, want, places=9)
 
     def test_rests_on_its_skids(self):
-        for name in ('fbl700', 'fbl500'):
+        for name in ('fbl700', 'fbl500', 'bo105_700', 'bo105_500'):
             with self.subTest(heli=name):
                 h = load_model(name)
                 for _ in range(int(2 / DT)):
@@ -115,7 +117,7 @@ class Rotor(unittest.TestCase):
     def test_rate_per_cyclic(self):
         """Steady rate on 10 % cyclic: along the stick, with the gain such helis log, settled
         in a few tenths of a second."""
-        for name, axis in (('fbl700', 0), ('fbl700', 1), ('fbl500', 0), ('fbl500', 1)):
+        for name, axis in ((n, i) for n in ('fbl700', 'fbl500', 'bo105_700', 'bo105_500') for i in (0, 1)):
             with self.subTest(heli=name, axis='roll pitch'.split()[axis]):
                 h = load_model(name)
                 airborne(h)
@@ -132,7 +134,7 @@ class Rotor(unittest.TestCase):
                             total, n = [a + b for a, b in zip(total, h.rates)], n + 1
                     means.append([x / n for x in total])
                 gain = [(means[1][i] - means[0][i]) / 0.1 for i in (0, 1)]
-                self.assertTrue(4.5 < gain[axis] < 8.0, gain)
+                self.assertTrue((3.8 if 'bo105' in name else 4.5) < gain[axis] < 8.0, gain)
                 self.assertLess(abs(gain[1 - axis]), 0.45 * gain[axis])
 
     def test_torque_turns_the_fuselage(self):
@@ -156,6 +158,61 @@ class Size500(unittest.TestCase):
         self.assertAlmostEqual(h.rotor_rpm, 2300, delta=40)
         self.assertTrue(180 < h.shaft_torque * h.w < 420, h.shaft_torque * h.w)
         self.assertLess(pilot.motor, 0.85)
+
+
+class Scale(unittest.TestCase):
+
+    def test_heavier_with_more_blades(self):
+        """Against the sport heli of its size: more weight on a slower rotor of more blades, which
+        takes more pitch, more air pushed down, and still a motor that has some left."""
+        for scale, sport in (('bo105_700', 'fbl700'), ('bo105_500', 'fbl500')):
+            with self.subTest(heli=scale):
+                h, s = load_model(scale), load_model(sport)
+                self.assertEqual((h.blades, s.blades), (4, 2))
+                self.assertGreater(h.mass, 1.3 * s.mass)
+                self.assertLess(h.nominal_w * h.rotor_radius, 0.9 * s.nominal_w * s.rotor_radius)
+                self.assertTrue(1.3 * s.coll_hover < h.coll_hover < 7 / 12, 12 * h.coll_hover)
+                self.assertGreater(h.v_hover, 1.2 * s.v_hover)
+                airborne(h)
+                pilot = Pilot(h)
+                for _ in range(int(3 / DT)):
+                    pilot(h.coll_hover + 0.05 * h.vel[2])
+                self.assertAlmostEqual(h.rotor_rpm, h.nominal_w * 30 / math.pi, delta=40)
+                watts = h.shaft_torque * h.w / h.mass
+                self.assertTrue(80 < watts < 160, watts)
+                self.assertLess(pilot.motor, 0.85)
+
+    def test_blades_smooth_the_shake(self):
+        """In forward flight two blades shake the heli twice a turn; with four that cancels."""
+        shake = {}
+        for name in ('fbl700', 'bo105_700'):
+            h = airborne(load_model(name))
+            pilot = Pilot(h)
+            total, twice, angle, i = 0.0, 0j, 0.0, 0
+            while angle < 8 * 2 * math.pi:
+                h.vel = [10.0, 0.0, 0.0]
+                pilot(h.coll_hover)
+                i += 1
+                if i > 4000:                                    # 1 s to settle, then eight turns
+                    total += h.n * h.w
+                    twice += h.n * h.w * cmath.exp(-2j * angle)
+                    angle += h.w * DT
+            shake[name] = 2 * abs(twice) / total
+        self.assertGreater(shake['fbl700'], 0.004, shake)
+        self.assertLess(shake['bo105_700'], 0.25 * shake['fbl700'], shake)
+
+    def test_the_stabilizer_keeps_the_tail_behind(self):
+        """A sinking tail in fast flight: the stabilizer lifts it."""
+        moment = {}
+        for area in (0.0, None):
+            h = load_model('bo105_700')
+            if area is not None:
+                h.stabilizer = None
+            airborne(h)
+            h.vel, h.w, h.vi = [15.0, 0.0, 1.5], 0.0, 0.0   # sinking level, no rotor
+            h.step(DT, 0, 0, 0, 0, 0)
+            moment[area] = h.rates[1]
+        self.assertLess(moment[None], moment[0.0])
 
 
 class Flight(unittest.TestCase):

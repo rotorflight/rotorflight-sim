@@ -763,7 +763,8 @@ def preset(name, cls_name, base=Fitted):
 
 
 # The fitted presets: their numbers and how they were found live in heli/presets/*.json
-Stratos200 = preset('stratos200', 'Stratos200')
+Stratos200 = preset('stratos200', 'Stratos200')              # in its Bo105 fuselage
+Stratos200Sport = preset('stratos200_sport', 'Stratos200Sport')   # without
 M7R = preset('m7r', 'M7R')
 
 # Computed from an airframe's parts instead of fitted. Imported here: physical.py builds on Heli
@@ -772,8 +773,11 @@ from physical import PhysicalHeli  # noqa: E402
 BASES = {'physical': PhysicalHeli}
 Fbl700 = preset('fbl700', 'Fbl700', PhysicalHeli)
 Fbl500 = preset('fbl500', 'Fbl500', PhysicalHeli)
+Bo105_700 = preset('bo105_700', 'Bo105_700', PhysicalHeli)
+Bo105_500 = preset('bo105_500', 'Bo105_500', PhysicalHeli)
 
-MODELS = {'blade360': Heli, 'stratos200': Stratos200, 'm7r': M7R, 'fbl700': Fbl700, 'fbl500': Fbl500}
+MODELS = {'blade360': Heli, 'stratos200': Stratos200, 'stratos200_sport': Stratos200Sport, 'm7r': M7R,
+          'fbl700': Fbl700, 'fbl500': Fbl500, 'bo105_700': Bo105_700, 'bo105_500': Bo105_500}
 BASES.update(MODELS, fitted=Fitted)
 
 

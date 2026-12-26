@@ -70,14 +70,19 @@ M7R_1800 = ['set roll_p_gain = 48', 'set roll_i_gain = 100', 'set roll_d_gain = 
             'set yaw_p_gain = 71', 'set yaw_i_gain = 125', 'set yaw_d_gain = 14',
             'set gov_p_gain = 44', 'set collective_rc_rate = 114']
 
+STRATOS = dict(dump=os.path.join(REPLAYS, 'stratos_3300', 'dump.txt'), tune=os.path.join(REPLAYS, 'stratos_3300', 'tune.txt'))
+# That is the Bo 105's configuration: without the fuselage the heli had more collective, and the
+# RPM filter's wide notch at 2/rev for its two blades instead of 3/rev for three
+TWO_BLADES = ['mixer input SC -1167 1167 922'] + [
+    'set gyro_rpm_notch_q_%s = %s' % (axis, ','.join(map(str, q + [0] * (16 - len(q))))) for axis, q in (
+        ('pitch', [80, 80, 30, 100, 100, 100]), ('roll', [80, 60, 30, 100, 100, 100, 100]), ('yaw', [80, 80, 40, 100, 100, 100, 100]))]
+
 # What to fly: model, headspeed, and the tune - a replay case's, or the firmware defaults.
-# The ones with a size are offered in the page, smallest first.
+# The ones with a size are offered in the page, smallest first, the scale helis on their own.
 HELIS = {
-    'stratos200': dict(name='Stratos 200', model='stratos200', rpm=3300, size='200',
-                       about='Three blades, motorized tail, 4S. Flies like the real one\'s logs. Quick and light: '
-                             'the hardest of the three to see and to hold in wind.',
-                       dump=os.path.join(REPLAYS, 'stratos_3300', 'dump.txt'),
-                       tune=os.path.join(REPLAYS, 'stratos_3300', 'tune.txt')),
+    'stratos200_sport': dict(name='Stratos 200', model='stratos200_sport', rpm=4000, size='200', cli=TWO_BLADES, **STRATOS,
+                             about='Two blades, motorized tail, 4S. From the real one\'s flight log. Quick and light: '
+                                   'the hardest of the three to see and to hold in wind.'),
     'fbl500': dict(name='FBL 500', model='fbl500', rpm=2300, size='500',
                    about='Two blades, servo tail, 6S, 2.1 kg. Computed from its parts. Livelier than the 700, '
                          'on the firmware\'s default gains.'),
@@ -85,6 +90,14 @@ HELIS = {
                    about='Two blades, servo tail, 12S, 5.1 kg. Computed from its parts. The calmest and the '
                          'easiest to see: a good one to start with.',
                    tune=os.path.join(REPLAYS, 'm7r_cruise', 'tune.txt')),
+    'bo105_200': dict(name='Bo 105 (200)', model='stratos200', rpm=3600, size='200', kind='scale', shape='bo105_200', **STRATOS,
+                      about='A Stratos 200 in its fuselage: three blades, motorized tail, 4S, and a good deal heavier. '
+                            'From the real one\'s flight logs.'),
+    'bo105_500': dict(name='Bo 105 (500)', model='bo105_500', rpm=2000, size='500', kind='scale',
+                      about='Four blades, servo tail, 6S, 3 kg on a 0.98 m rotor. Computed from its parts.'),
+    'bo105_700': dict(name='Bo 105 (700)', model='bo105_700', rpm=1400, size='700', kind='scale',
+                      about='Four blades, servo tail, 12S, 8.4 kg: a 1:6 scale model. Computed from its parts. '
+                            'Heavy and slow on the collective: slow down early.'),
     'm7r': dict(name='OMP M7R', model='m7r', rpm=1800,
                 tune=os.path.join(REPLAYS, 'm7r_cruise', 'tune.txt'), cli=M7R_1800),
     'protos380': dict(name='MSH Protos 380', model='protos380', rpm=2200),
@@ -590,14 +603,19 @@ def commands_for(setup, heli, rpm, extra=()):
     return cmds + list(extra)
 
 
-def shape_of(heli):
+def shape_of(heli, setup):
     """What the page draws. The fitted helis have no geometry of their own: they wear the
     airframe that is closest, at their size."""
     if hasattr(heli, 'airframe'):
         return heli.airframe
+    if setup.get('shape'):
+        return read_airframe(setup['shape'])
     if heli.tail_motor:
         return read_airframe('stratos200')
     return read_airframe('fbl500' if heli.rotor_radius < 0.65 else 'fbl700')
+
+
+ALIASES = {'stratos200': 'bo105_200'}     # the preset's name: that heli wears the fuselage
 
 
 class Craft:
@@ -606,7 +624,7 @@ class Craft:
     def __init__(self, name, setup, elf, a, own=None):
         """a: the command line. own: the same for the heli it names, whose headspeed and extra
         commands it gives; None for the others."""
-        self.name, self.title = name, setup['name']
+        self.name, self.title, self.setup = name, setup['name'], setup
         # frame signs as heli_bridge.main: the mixer's pitch and yaw are opposite to FRD
         self.heli = load_model(setup['model'], sign_roll=1.0, sign_pitch=-1.0, sign_yaw=-1.0)
         self.rpm = (own and own.headspeed) or setup.get('rpm') or round(self.heli.nominal_w * 60 / (2 * math.pi))
@@ -631,7 +649,7 @@ class Hangar:
 
     def first(self):
         """The heli of the command line; ValueError if there is none like it."""
-        spec = self.a.heli
+        spec = ALIASES.get(self.a.heli, self.a.heli)
         if spec not in HELIS and resolve(spec) is None:
             raise ValueError('no heli or parameter file %s (helis: %s)' % (spec, ', '.join(HELIS)))
         self.first_name = os.path.splitext(os.path.basename(spec))[0]
@@ -649,7 +667,7 @@ class Hangar:
 
     def page_config(self, craft):
         """What the page needs to draw the heli and to place the pilot."""
-        heli, shape = craft.heli, shape_of(craft.heli)
+        heli, shape = craft.heli, shape_of(craft.heli, craft.setup)
         size = heli.rotor_radius
         setups = {**HELIS, self.first_name: self.first_setup}
         return {
@@ -662,7 +680,7 @@ class Hangar:
             # behind the heli (tail-in), further away for a bigger one
             'pilot': {'along': -(3.0 + 7.0 * size), 'side': 0.0},
             'pypy': sys.implementation.name == 'pypy', 'windLevels': list(WINDS),
-            'helis': [{'id': n, 'name': setups[n]['name'], 'size': setups[n].get('size', ''),
+            'helis': [{'id': n, 'name': setups[n]['name'], 'size': setups[n].get('size', ''), 'kind': setups[n].get('kind', 'sport'),
                        'about': setups[n].get('about', '')} for n in self.choices],
             'configurator': {'url': self.configurator, 'address': 'tcp://127.0.0.1:%d' % hb.uart_port(2)},
         }

@@ -2,7 +2,8 @@
 // computed from (heli/airframes/fbl700.json): each part sits where its mass sits. The mechanics
 // are built in the 700's dimensions; an airframe of another size says how much smaller it is
 // (shape.scale), and the 200 has the motor under its main shaft (shape.direct_drive) and
-// another one at the tail (shape.tail_motor).
+// another one at the tail (shape.tail_motor). A scale helicopter wears a fuselage around the
+// same mechanics (shape.fuselage: bo105.js), which sit higher in it (shape.lift).
 //
 // What moves, moves as on the real machine and from the firmware's own outputs: the servos
 // push the swashplate up and tilt it, the links carry that to the blade grips once a turn,
@@ -12,6 +13,7 @@
 // at(x, y, z) takes the airframe's axes (x forward of the main shaft, y right, z up from the
 // ground, m) to three.js: right = +x, up = +y, forward = -z.
 import * as THREE from "three";
+import { buildBo105 } from "./bo105.js";
 import { Link, V, blade, box, canvasTexture, cylinder, gear, loft, mergeParts, mesh, plate, ring, tube } from "./shapes.js";
 
 const YELLOW = "#ffd000";
@@ -25,12 +27,15 @@ function atFullSize(airframe) {
   const k = 1 / airframe.shape.scale;
   const lengths = (o, names) => ({ ...o, ...Object.fromEntries(names.filter((n) => n in o).map((n) => [n, o[n] * k])) });
   const { x, y } = airframe.skids;
+  const lift = (airframe.shape.lift ?? 0) * k;           // heights above the mechanics' own ground
+  const lowered = (o, name) => ({ ...o, [name]: o[name] - lift });
   return {
     ...airframe,
-    main_rotor: lengths(airframe.main_rotor, ["radius", "root", "chord", "hub_z"]),
-    tail_rotor: lengths(airframe.tail_rotor, ["radius", "root", "chord", "x", "y", "z"]),
+    lift,
+    main_rotor: lowered(lengths(airframe.main_rotor, ["radius", "root", "chord", "hub_z"]), "hub_z"),
+    tail_rotor: lowered(lengths(airframe.tail_rotor, ["radius", "root", "chord", "x", "y", "z"]), "z"),
     skids: { x: x.map((v) => v * k), y: y * k },
-    parts: airframe.parts.map((p) => ({ ...p, at: p.at.map((v) => v * k), size: p.size.map((v) => v * k) })),
+    parts: airframe.parts.map((p) => ({ ...p, at: p.at.map((v, i) => v * k - (i === 2 ? lift : 0)), size: p.size.map((v) => v * k) })),
   };
 }
 
@@ -117,7 +122,8 @@ export class FblHeli {
     this.object.add(this.body);
     this.body.scale.setScalar(config.scale * this.shape.scale);
     const [cx, cy, cz] = config.cg;              // the flown heli's own, in its own metres
-    this.body.position.copy(at(-cx, -cy, config.sink - cz));     // the skids' tubes stay above the ground
+    const lift = this.frame.lift * this.body.scale.y;
+    this.body.position.copy(at(-cx, -cy, config.sink - cz + lift));     // the skids' tubes stay above the ground
     this.m = materials(this.shape.colors[0]);
     this.blades = config.blades;
     this.angle = Math.PI / 2;                    // blades across: how a heli is parked
@@ -131,8 +137,11 @@ export class FblHeli {
     this.buildServos();
     this.buildHead();
     this.buildTail();
-    this.buildSkids();
-    this.buildCanopy();
+    if (this.shape.fuselage) this.canopy = buildBo105(this, (x, y, z) => at(x, y, z - this.frame.lift));
+    else {
+      this.buildSkids();
+      this.buildCanopy();
+    }
     mergeParts(this.body, new Set([this.tubeGear, this.led, this.canopy, this.disk, this.tailDisk]));
     this.object.traverse((o) => {
       if (o.isMesh && !(o.material.transparent && !o.material.depthWrite)) o.castShadow = o.receiveShadow = true;
@@ -322,10 +331,10 @@ export class FblHeli {
     }), at(ex, 0, ez - 0.004));
     for (let i = 0; i < 11; i++) this.add(box(0.0015, 0.010, 0.084), m.accent, V(-0.021 + i * 0.0042, 0.016, 0), esc);
     if (!this.shape.direct_drive) for (const [i, y] of [-0.012, 0, 0.012].entries()) {
-      this.wire([[0.160, y, ez], [0.140, y * 1.2, ez + 0.004], [0.118, y * 1.1, 0.224], [0.098, y, 0.216]], ["red", "black", "white"][i], 0.0021);
+      this.wire([[ex - 0.045, y, ez], [0.140, y * 1.2, ez + 0.004], [0.118, y * 1.1, 0.224], [0.098, y, 0.216]], ["red", "black", "white"][i], 0.0021);
     }
-    this.wire([[0.249, 0.010, ez - 0.006], [0.272, 0.014, 0.196], [0.292, 0.012, 0.166], [0.284, 0.008, 0.150]], "red", 0.0024);
-    this.wire([[0.249, -0.010, ez - 0.006], [0.274, -0.014, 0.194], [0.294, -0.012, 0.162], [0.284, -0.008, 0.146]], "black", 0.0024);
+    this.wire([[ex + 0.044, 0.010, ez - 0.006], [0.272, 0.014, 0.196], [0.292, 0.012, 0.166], [0.284, 0.008, 0.150]], "red", 0.0024);
+    this.wire([[ex + 0.044, -0.010, ez - 0.006], [0.274, -0.014, 0.194], [0.294, -0.012, 0.162], [0.284, -0.008, 0.146]], "black", 0.0024);
 
     // The flybarless unit on its foam pad behind the main shaft
     const [fx, , fz] = this.part("flybarless unit");
@@ -462,9 +471,10 @@ export class FblHeli {
       return { arm, flap, grip, link: new Link(arm, 0.0013, m.steel, m.plastic) };
     });
     // Swash driver: two scissor arms from the hub that take the outer ring along
+    this.driverAngle = { 3: Math.PI / 3, 4: Math.PI / 4 }[this.blades] ?? 0;       // clear of the pitch links
     this.drivers = [0, 1].map((i) => {
       const side = new THREE.Group();
-      side.rotation.y = -i * Math.PI + (this.blades === 3 ? -Math.PI / 3 : 0);
+      side.rotation.y = -(i * Math.PI + this.driverAngle);
       this.head.add(side);
       return { side, upper: new Link(side, 0.0018, m.anodised, m.anodised), lower: new Link(side, 0.0018, m.anodised, m.anodised) };
     });
@@ -475,7 +485,8 @@ export class FblHeli {
     this.body.add(this.diskTilt);
   }
 
-  buildTail() {
+  // Boom with its struts and the guides of the tail's control rod
+  buildBoom() {
     const m = this.m;
     const t = this.frame.tail_rotor;
     const boom = -t.x - 0.050;
@@ -484,22 +495,32 @@ export class FblHeli {
     const name = decal(this.shape.label);
     this.add(label2(m), name, at(0.524 * t.x, 0.0143, t.z));
     this.add(label2(m).rotateY(Math.PI), name, at(0.524 * t.x, -0.0143, t.z));
-    if (this.shape.tail_motor) return this.buildTailMotor();
-    // Boom struts with their clamp
+    if (this.shape.tail_motor) return;
     for (const s of [-1, 1]) {
       const a = at(-0.115, s * 0.028, 0.140);
       const b = at(-0.600, s * 0.013, t.z - 0.012);
       new Link(this.body, 0.0035, m.tubeCarbon, m.aluminium).set(a, b);
     }
     this.add(ring(0.018, 0.014, 0.014).rotateX(Math.PI / 2), m.anodised, at(-0.600, 0, t.z));
+    for (const x of [-0.25, -0.40, -0.72, -0.85]) {
+      this.add(ring(0.0155, 0.014, 0.008).rotateX(Math.PI / 2), m.plastic, at(x, 0, t.z));
+      this.add(ring(0.0035, 0.0018, 0.006, 12).rotateX(Math.PI / 2), m.plastic, at(x, -0.0245 - (x + 0.25) * 0.012, t.z - 0.001 - (x + 0.25) * 0.006));
+      this.add(box(0.010, 0.002, 0.006), m.plastic, at(x, -0.0185, t.z));
+    }
+  }
 
+  buildTail() {
+    const m = this.m;
+    const t = this.frame.tail_rotor;
+    if (!this.shape.fuselage) this.buildBoom();
+    if (this.shape.tail_motor) return this.buildTailMotor();
     // Tail case: two plates and the bearings; the output shaft runs across to the left
     const shape = [[0.028, -0.018], [0.030, 0.018], [0.006, 0.024], [-0.018, 0.018], [-0.022, -0.006], [-0.012, -0.024]];
     const side = plate(shape, [[0.018, 0, 0.005]], 0.003, 0.0004).rotateY(Math.PI / 2);
     for (const y of [-0.0165, 0.0165]) this.add(side, m.anodised, at(t.x, y, t.z));
     this.add(cylinder(0.012, 0.030, "x", 28), m.anodised, at(t.x, 0, t.z));
     this.add(cylinder(0.0095, 0.004, "x", 24), m.accent, at(t.x, 0.0185, t.z));
-    this.buildFin();
+    if (!this.shape.fuselage) this.buildFin();
 
     // The rotor, turning about the shaft (x); its two blades point up and down
     this.tail = new THREE.Group();
@@ -551,11 +572,7 @@ export class FblHeli {
     this.add(box(0.016, 0.004, 0.004), m.accent, V(-0.008, 0, 0), this.lever);
     this.add(box(0.012, 0.006, 0.010), m.anodised, at(t.x + 0.024, -0.020, t.z + 0.004));
     this.pushrod = new Link(this.body, 0.0015, m.tubeCarbon, m.aluminium);
-    for (const x of [-0.25, -0.40, -0.72, -0.85]) {
-      this.add(ring(0.0155, 0.014, 0.008).rotateX(Math.PI / 2), m.plastic, at(x, 0, t.z));
-      this.add(ring(0.0035, 0.0018, 0.006, 12).rotateX(Math.PI / 2), m.plastic, at(x, -0.0245 - (x + 0.25) * 0.012, t.z - 0.001 - (x + 0.25) * 0.006));
-      this.add(box(0.010, 0.002, 0.006), m.plastic, at(x, -0.0185, t.z));
-    }
+    this.pushrod.object.visible = !this.shape.fuselage;       // else it runs inside
   }
 
   buildFin() {
@@ -572,8 +589,8 @@ export class FblHeli {
     const t = this.frame.tail_rotor;
     this.add(box(0.024, 0.032, 0.046), m.plastic, at(t.x + 0.006, 0, t.z));
     this.add(cylinder(0.024, 0.006, "x", 32), m.anodised, at(t.x, -0.014, t.z));
-    this.buildFin();
-    this.wire([[t.x + 0.030, 0.004, t.z + 0.012], [0.7 * t.x, 0.003, t.z + 0.016], [0.3 * t.x, 0.003, t.z + 0.016], [-0.09, 0.004, t.z + 0.014]], "black", 0.0026);
+    if (!this.shape.fuselage) this.buildFin();
+    if (!this.shape.fuselage) this.wire([[t.x + 0.030, 0.004, t.z + 0.012], [0.7 * t.x, 0.003, t.z + 0.016], [0.3 * t.x, 0.003, t.z + 0.016], [-0.09, 0.004, t.z + 0.014]], "black", 0.0026);
     this.tail = new THREE.Group();
     this.tail.position.copy(at(t.x, 0, t.z));
     this.body.add(this.tail);
@@ -772,7 +789,7 @@ export class FblHeli {
         V(PITCH_ARM * Math.cos(pitchNow), PITCH_ARM * Math.sin(pitchNow), -0.046));
     });
     this.drivers.forEach(({ upper, lower }, i) => {
-      const psi = this.angle + i * Math.PI + (this.blades === 3 ? Math.PI / 3 : 0);
+      const psi = this.angle + i * Math.PI + this.driverAngle;
       const foot = V(0, below + height(psi), -0.0265);
       const top = V(0, -0.026, -0.011);
       const knee = V(0, (foot.y + top.y) / 2 + 0.001, -0.040 - 0.3 * (foot.y - below));

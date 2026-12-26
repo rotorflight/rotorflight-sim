@@ -21,8 +21,12 @@ tail type. New sizes should come from parameters, not from a fitting campaign.
       stiffness from hub spring plus centrifugal terms, thrust from blade element with
       induced inflow (as `thrust_inflow`), motor from Kv/R, rotor drag from profile and
       induced power
-      -> `heli/physical.py` does it for a servo-tail heli, blade by blade, with one airframe
-      (`fbl700`, `fbl500`). Left: a 200 with a motorized tail, the 500 against logs
+      -> `heli/physical.py` does it for a servo-tail heli, blade by blade, with any number of
+      blades (`fbl700`, `fbl500`, and the four-blade scale helis `bo105_700`, `bo105_500`).
+      Left: a 200 with a motorized tail, the 500 and the scale helis against logs
+- [ ] The Stratos 200 with and without its Bo 105 fuselage (`stratos200`, `stratos200_sport`):
+      weigh both. The logs give only the ratio, about 1.6 through one thrust law, and the bare
+      one's stiffness is taken over from the other
 - [ ] The `Stratos200` and `M7R` fits as calibration points: `PhysicalHeli` with their
       geometry must come out near the fitted values. First check: the Stratos' Lb1s 1400 at
       3600 rpm scaled by rpm^2 gives ~350 at 1800 rpm, the M7R fit says 700

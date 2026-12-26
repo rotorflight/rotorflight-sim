@@ -145,17 +145,11 @@ class Page:
         return None
 
 
-def free_port():
-    with socket.socket() as s:
-        s.bind(('127.0.0.1', 0))
-        return s.getsockname()[1]
-
-
 class Sim:
     """fly.py as a process of its own."""
 
     def __init__(self, elf, instance, *args):
-        self.port = free_port()
+        self.port = 17000 + 10 * instance          # and the next one: the Configurator's page
         self.dir = tempfile.TemporaryDirectory(prefix='fly-check-', ignore_cleanup_errors=True)
         self.log = open(os.path.join(self.dir.name, 'fly_check.log'), 'w+')
         self.proc = subprocess.Popen(
@@ -378,8 +372,9 @@ def server(check, elf, instance, heli):
 
         # another heli: its own model, picture and settings; back again: the settings are kept
         config = json.loads(page.request('GET', '/config')[2])
-        check('the page offers a 200, a 500 and a 700',
-              {'200', '500', '700'} <= {h['size'] for h in config['helis']}, str([h['id'] for h in config['helis']]))
+        check('the page offers a 200, a 500 and a 700, each as sport and as scale heli',
+              {(k, s) for k in ('sport', 'scale') for s in ('200', '500', '700')}
+              <= {(h['kind'], h['size']) for h in config['helis']}, str([h['id'] for h in config['helis']]))
         other = next(h['id'] for h in config['helis'] if h['id'] != config['heli'] and h['size'])
         eeprom = os.path.join(sim.dir.name, config['heli'], 'eeprom.bin')
         with open(eeprom, 'rb') as f:

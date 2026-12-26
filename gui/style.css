@@ -104,11 +104,11 @@ button:disabled { opacity: 0.45; cursor: default; }
 select, input { font: inherit; color: inherit; background: #22303c; border: 1px solid var(--line); border-radius: 5px; padding: 3px 6px; }
 input[type="range"] { padding: 0; width: 110px; vertical-align: middle; accent-color: #58aee2; }
 
-#heli-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin: 12px 0; }
-#heli-list button { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; text-align: left; }
-#heli-list .size { font-size: 26px; font-weight: 600; line-height: 1.1; }
-#heli-list .about { color: var(--dim); font-size: 13px; }
-#heli-list button[aria-pressed="true"] .about { color: #e4f2fc; }
+.helis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin: 12px 0; }
+.helis button { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; text-align: left; }
+.helis .size { font-size: 26px; font-weight: 600; line-height: 1.1; }
+.helis .about { color: var(--dim); font-size: 13px; }
+.helis button[aria-pressed="true"] .about { color: #e4f2fc; }
 
 .options { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin: 12px 0; }
 #device { max-width: 300px; }

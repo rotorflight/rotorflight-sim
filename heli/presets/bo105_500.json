@@ -1,0 +1,6 @@
+{
+ "base": "physical",
+ "description": "Scale Bo 105, 500 size, four blades, 3 kg, computed from its parts (heli/airframes/bo105_500.json)",
+ "notes": ["No fitted numbers: masses, geometry, blades, hub, motor and pack go in, see heli/physical.py."],
+ "args": {"airframe": "bo105_500"}
+}

@@ -10,7 +10,7 @@ There are two ways to use it:
 - **Headless, for tests**: `heli/heli_bridge.py` flies scripts and recorded sticks and judges
   the flight (`--check`). It runs as fast as the computer allows, in CI too.
 - **By hand, for people**: `heli/fly.py` opens a flying field in the browser, to train and to
-  get to know Rotorflight: a 200, a 500 or a 700, your own radio, and the Configurator.
+  get to know Rotorflight: a 200, a 500 or a 700, sport or scale, your own radio, and the Configurator.
 
 | Folder | |
 |---|---|

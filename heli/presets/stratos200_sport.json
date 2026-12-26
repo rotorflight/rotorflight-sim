@@ -1,0 +1,59 @@
+{
+ "base": "fitted",
+ "description": "Stratos 200 as it comes: 200 size, two blades, direct drive, motorized tail, 4S - fitted from one blackbox log",
+ "notes": [
+  "The heli of stratos200.json before it got its Bo105 fuselage, from its flight of 2026-08-15 (461 s airborne at",
+  "4000 rpm, 68 s of steady hover, Rotorflight 4.7; an extra GPS and lidar on board):",
+  "  hover          collective 0.425, throttle 0.497 at 15.8 V, tail 0.188 at 10100 rpm, 47 W",
+  "  rotor law      A and B are the motor's, from stratos200.json (free, this one log cannot tell them from the",
+  "                 drag); k0, k1 fitted: throttle within 0.05 V",
+  "  weight         0.64 of the Bo105's: the only one that explains both hover collectives with one thrust law",
+  "  rate gains     roll 7.5, pitch 6.9 rad/s per mixer input (0.4-2.5 Hz, setpoint as instrument; coherence 0.4)",
+  "  tail motor     90 rad/s^2 per unit: 1.4 times the Bo105's (the same regression gives 104 against 54-118)",
+  "Not from this log: flapping stiffness and time constant, stratos200.json's scaled to 4000 rpm. No held-out flight,",
+  "no replay. Without the fuselage's inertia the real one is probably stiffer."
+ ],
+ "attrs": {
+  "motor_fit": [
+   987.74,
+   16.843,
+   0.00206,
+   0.01089,
+   2.0
+  ],
+  "motor_poles": 24,
+  "v_hover": 3.04,
+  "rotor_radius": 0.21,
+  "hub_height": 0.12,
+  "tail_motor": true,
+  "Zcol": -23.0745,
+  "thrust_inflow": [
+   32.1,
+   0.2207
+  ],
+  "Nped": -90.0,
+  "Nr": -0.5
+ },
+ "args": {
+  "rate_gain_roll": 7.5,
+  "rate_gain_pitch": 6.9,
+  "Lb1s": 1728.0,
+  "Ma1s": 2469.0,
+  "tf": 0.045,
+  "stiff_rpm_exp": 2.0,
+  "tf_rpm_exp": 1.0,
+  "turb": 0.0,
+  "turb_hz": 5.0,
+  "yaw_trim": 0.188,
+  "tail_rpm_hover": 10110.0,
+  "nominal_rpm": 4000.0,
+  "gear_ratio": 1.0,
+  "hover_throttle": 0.497,
+  "pack_cells": 4,
+  "pack_ah": 0.85,
+  "pack_r": 0.05,
+  "hover_power_w": 47.0,
+  "cyclic_scale": 1.0,
+  "yaw_scale": 1.0
+ }
+}
