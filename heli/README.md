@@ -210,8 +210,8 @@ opens `http://127.0.0.1:5780/`.
 - **Heli** changes between three sizes, each as a sport and as a scale heli. Sport, two blades:
   the Stratos 200 (fitted from its log), the FBL 500 (computed, on the firmware's default gains)
   and the FBL 700 (computed, on the M7R's gains). Scale, a Bo 105 each: heavier, slower rotor,
-  more blades; the 200 has three (the Stratos 200 in its fuselage, fitted from its logs), the 500
-  and the 700 have four (computed, on the default gains). `--heli` also takes the other presets,
+  four blades; the 200 is the Stratos 200 in its fuselage (fitted from its logs), the 500 and the
+  700 are computed, on the default gains. `--heli` also takes the other presets,
   trained helis and parameter files.
 - **Configurator** opens the Rotorflight Configurator in a tab of its own, connected to the
   flight controller of the heli. The firmware is the real one: what is saved there, with
@@ -245,6 +245,8 @@ More about them:
   the one of these that is closest, at their size.
 - The FBL 500 is put together from values typical of its class, on the 700's layout. It has not
   been checked against logs of a 500.
+- The two 200s have the weights of the real ones: 372 g, and 653 g as a Bo 105 with a 3S 750 mAh
+  pack. That one's logs were flown on 4S; on 3S it has not been checked against a log.
 - The Bo 105 700 and 500 are put together from the published size, weight and headspeed of such
   models; no log of one was at hand. The fuselage counts as drag, in the downwash too, and has a
   stabilizer; its own lift and turning moments in fast flight are not modelled.

@@ -74,7 +74,7 @@ M7R_1800 = ['set roll_p_gain = 48', 'set roll_i_gain = 100', 'set roll_d_gain = 
 
 STRATOS = dict(dump=os.path.join(REPLAYS, 'stratos_3300', 'dump.txt'), tune=os.path.join(REPLAYS, 'stratos_3300', 'tune.txt'))
 # That is the Bo 105's configuration: without the fuselage the heli had more collective, and the
-# RPM filter's wide notch at 2/rev for its two blades instead of 3/rev for three
+# RPM filter's wide notch at 2/rev for its two blades instead of 3/rev
 TWO_BLADES = ['mixer input SC -1167 1167 922'] + [
     'set gyro_rpm_notch_q_%s = %s' % (axis, ','.join(map(str, q + [0] * (16 - len(q))))) for axis, q in (
         ('pitch', [80, 80, 30, 100, 100, 100]), ('roll', [80, 60, 30, 100, 100, 100, 100]), ('yaw', [80, 80, 40, 100, 100, 100, 100]))]
@@ -83,7 +83,7 @@ TWO_BLADES = ['mixer input SC -1167 1167 922'] + [
 # The ones with a size are offered in the page, smallest first, the scale helis on their own.
 HELIS = {
     'stratos200_sport': dict(name='Stratos 200', model='stratos200_sport', rpm=4000, size='200', cli=TWO_BLADES, **STRATOS,
-                             about='Two blades, motorized tail, 4S. From the real one\'s flight log. Quick and light: '
+                             about='Two blades, motorized tail, 4S, 372 g. From the real one\'s flight log. Quick and light: '
                                    'the hardest of the three to see and to hold in wind.'),
     'fbl500': dict(name='FBL 500', model='fbl500', rpm=2300, size='500',
                    about='Two blades, servo tail, 6S, 2.1 kg. Computed from its parts. Livelier than the 700, '
@@ -93,7 +93,11 @@ HELIS = {
                          'easiest to see: a good one to start with.',
                    tune=os.path.join(REPLAYS, 'm7r_cruise', 'tune.txt')),
     'bo105_200': dict(name='Bo 105 (200)', model='stratos200', rpm=3600, size='200', kind='scale', shape='bo105_200', **STRATOS,
-                      about='A Stratos 200 in its fuselage: three blades, motorized tail, 4S, and a good deal heavier. '
+                      # as weighed, on 3S. The preset has the 4S pack of its logs: here the tail motor gets
+                      # 3/4 of those volts, and needs 4/3 of the throttle for the same rpm and thrust
+                      args=dict(pack_cells=3, pack_ah=0.75, pack_r=0.0425, yaw_scale=0.75, tail_rpm_hover=12420.0),
+                      cli=['set battery_cell_count = 3,0,0,0,0,0'],
+                      about='A Stratos 200 in its fuselage: four blades, motorized tail, 3S, 653 g. '
                             'From the real one\'s flight logs.'),
     'bo105_500': dict(name='Bo 105 (500)', model='bo105_500', rpm=2000, size='500', kind='scale',
                       about='Four blades, servo tail, 6S, 3 kg on a 0.98 m rotor. Computed from its parts.'),
@@ -679,7 +683,8 @@ class Craft:
         commands it gives; None for the others."""
         self.name, self.title, self.setup = name, setup['name'], setup
         # frame signs as heli_bridge.main: the mixer's pitch and yaw are opposite to FRD
-        self.heli = load_model(setup['model'], sign_roll=1.0, sign_pitch=-1.0, sign_yaw=-1.0)
+        self.heli = load_model(setup['model'], sign_roll=1.0, sign_pitch=-1.0, sign_yaw=-1.0,
+                               **setup.get('args', {}))
         self.rpm = (own and own.headspeed) or setup.get('rpm') or round(self.heli.nominal_w * 60 / (2 * math.pi))
         rundir = os.path.abspath(os.path.join(a.dir, name))
         os.makedirs(rundir, exist_ok=True)

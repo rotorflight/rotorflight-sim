@@ -847,6 +847,15 @@ class ModelFiles(unittest.TestCase):
         self.assertAlmostEqual(h.tail_rpm, 14340.0)
         self.assertEqual(M7R().tail_rpm, 0.0)       # servo tail
 
+    def test_stratos_weights(self):
+        """The two 200s push down the air their weights need, and hover where their logs do."""
+        for name, kg, coll in (('stratos200', 0.653, 0.636), ('stratos200_sport', 0.372, 0.425)):
+            with self.subTest(heli=name):
+                h = load_model(name)
+                K, ki = h.thrust_inflow
+                self.assertAlmostEqual(2 * 1.225 * math.pi * h.rotor_radius ** 2 * h.v_hover ** 2 / G, kg, delta=0.005)
+                self.assertAlmostEqual(3.0 / K + 1.5 * ki, coll, delta=0.005)
+
     def test_unknown_name(self):
         with self.assertRaises(ValueError):
             load_model('no_such_heli')

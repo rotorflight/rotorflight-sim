@@ -25,8 +25,8 @@ tail type. New sizes should come from parameters, not from a fitting campaign.
       blades (`fbl700`, `fbl500`, and the four-blade scale helis `bo105_700`, `bo105_500`).
       Left: a 200 with a motorized tail, the 500 and the scale helis against logs
 - [ ] The Stratos 200 with and without its Bo 105 fuselage (`stratos200`, `stratos200_sport`):
-      weigh both. The logs give only the ratio, about 1.6 through one thrust law, and the bare
-      one's stiffness is taken over from the other
+      weighed (653 g and 372 g, in `v_hover` and the thrust laws). Left: the bare one's
+      stiffness is taken over from the other, and the Bo 105 on its 3S pack needs a log
 - [ ] The `Stratos200` and `M7R` fits as calibration points: `PhysicalHeli` with their
       geometry must come out near the fitted values. First check: the Stratos' Lb1s 1400 at
       3600 rpm scaled by rpm^2 gives ~350 at 1800 rpm, the M7R fit says 700
