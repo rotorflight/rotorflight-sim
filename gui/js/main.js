@@ -6,6 +6,7 @@ import { Hud } from "./hud.js";
 import { Input } from "./input.js";
 import { SimLink } from "./link.js";
 import { Panels, showBench, showHelis } from "./panels.js";
+import { RadioLink } from "./radio.js";
 import { ControllerSetup } from "./setup.js";
 import { Sound } from "./sound.js";
 
@@ -138,6 +139,7 @@ async function main() {
   const field = new Field(scene, renderer.capabilities.getMaxAnisotropy());
   const cameras = new Cameras(canvas);
   const setup = new ControllerSetup(input);
+  new RadioLink(input, (text) => hud.toast(text));
   const panels = new Panels({
     helis: { panel: "heli-panel" },
     bench: { panel: "bench-panel", onClose: () => askAgain(document.getElementById("defaults")) },

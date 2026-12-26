@@ -114,6 +114,20 @@
       <h3>Switches</h3>
       <div id="switch-rows"></div>
     </div>
+    <h3>Telemetry on your radio</h3>
+    <p class="hint">Through a wireless simulator dongle, or a receiver on a USB-UART adapter: battery, headspeed and the rest arrive on the radio as from a real heli, and its Rotorflight scripts reach this one.</p>
+    <p id="radio-unsupported" class="hint" hidden>This browser cannot open USB devices. Chrome and Edge can.</p>
+    <p id="radio-status" role="status"></p>
+    <div class="options">
+      <span id="radio-connect">
+        <button id="radio-hid" title="A dongle with a radio link of its own over USB HID">Connect a dongle</button>
+        <button id="radio-serial" title="A dongle or receiver on a serial port">Connect a serial port</button>
+        <label>Baud rate <input id="radio-baud" type="number" min="9600" max="3000000" value="420000"></label>
+      </span>
+      <button id="radio-off" hidden>Disconnect</button>
+      <label id="radio-budget-row" title="What the radio link carries. ExpressLRS at 250 Hz and a ratio of 1:8: about 146">Telemetry <input id="radio-budget" type="number" min="10" max="5000" value="100"> bytes/s</label>
+    </div>
+    <p class="hint">Use a model of its own on the radio, and keep real helis without power: they follow the same radio.</p>
     <p id="keyboard-help" class="hint">Keyboard: collective <kbd>W</kbd><kbd>S</kbd>, yaw <kbd>A</kbd><kbd>D</kbd>, cyclic with the arrows, switches <kbd>1</kbd>–<kbd>4</kbd>, rescue <kbd>Space</kbd>.</p>
   </section>
 

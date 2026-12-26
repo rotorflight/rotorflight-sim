@@ -9,6 +9,8 @@
 const SEND_MS = 10;
 const REPLACED = 4000;           // the server's close code: another page has the sticks
 export const KEYBOARD = "keyboard";
+export const RADIO_LINK = "Radio link";
+const FULL_THROW_US = 512;       // of a radio's channel at 100 %, either side of 1500
 export const STICKS = ["roll", "pitch", "yaw", "coll"];
 export const SWITCHES = ["arm", "motor", "hold", "acro", "rescue", "reset"];
 const SENT = ["arm", "motor", "acro", "rescue"];
@@ -121,6 +123,8 @@ export class Input {
     this.learning = null;          // { name, rest, taken, done }
     this.busy = false;             // the setup has the sticks: nothing is sent
     this.offFirst = new Set();     // switches that were just assigned: they count once they were off
+    this.linkPad = null;           // the channels of a radio link (radio.js), as a controller
+    this.radioLost = false;        // its radio is off: nobody is at the sticks
     this.replaced = false;
     this.last = performance.now();
     this.onDevice = () => {};
@@ -199,7 +203,14 @@ export class Input {
   // --- controllers
 
   get pads() {
-    return [...navigator.getGamepads()].filter((p) => p?.connected && p.axes.length >= 2);
+    return [...navigator.getGamepads(), this.linkPad].filter((p) => p?.connected && p.axes.length >= 2);
+  }
+
+  // Channels in microseconds; null: the link is gone.
+  setChannels(channels) {
+    if (!channels) return void (this.linkPad = null);
+    const axes = channels.map((us) => clamp((us - 1500) / FULL_THROW_US, -1, 1));
+    this.linkPad = { id: RADIO_LINK, connected: true, mapping: "", axes, buttons: [] };
   }
 
   pad() {
@@ -328,7 +339,7 @@ export class Input {
     else Object.assign(this.sticks, this.keySticks);
     // While a control is being set up the sticks move for that and not for the heli. In the
     // air the simulator then stops the clock, as whenever nobody is at the sticks.
-    if (this.busy || this.learning) return;
+    if (this.busy || this.learning || this.radioLost) return;
     if (this.socket?.readyState === WebSocket.OPEN && this.socket.bufferedAmount < 1024) {
       this.socket.send(JSON.stringify({
         axes: STICKS.map((n) => Number(this.sticks[n].toFixed(4))), sw: SENT.map((n) => this.switches[n]),

@@ -336,9 +336,9 @@ The current disturbance is a random moment on the body, with `turb_hz` tuned per
       repeat for each new size class
 - [ ] Keep `heli/` on the Python standard library; numpy/scipy stay in `fitting/`
 
-- [ ] Telemetry on the pilot's radio through a wireless USB dongle: build the simulator's side of
-      [`RADIO_LINK.md`](RADIO_LINK.md) (`/radio` in `fly.py`, WebHID and Web Serial in the page),
-      first try with an ordinary ExpressLRS receiver on a USB-UART adapter
+- [x] Telemetry on the pilot's radio through a wireless USB dongle: the simulator's side of
+      [`RADIO_LINK.md`](RADIO_LINK.md)
+- [ ] Try it with real hardware, first an ordinary ExpressLRS receiver on a USB-UART adapter
 
 ## 11. Tail wag after an in-flight profile switch
 

@@ -112,6 +112,10 @@ input[type="range"] { padding: 0; width: 110px; vertical-align: middle; accent-c
 
 .options { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin: 12px 0; }
 #device { max-width: 300px; }
+#radio-baud { width: 96px; }
+#radio-budget { width: 72px; }
+#radio-connect { display: contents; }
+#radio-connect[hidden] { display: none; }
 #raw { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 #raw meter { width: 58px; }
 #raw span { min-width: 20px; padding: 1px 3px; text-align: center; font-size: 11px; color: var(--dim); border: 1px solid var(--line); border-radius: 4px; }

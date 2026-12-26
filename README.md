@@ -19,7 +19,7 @@ There are two ways to use it:
 | [`TODO.md`](TODO.md) | where the sim goes next: size presets from one physical model, gyro noise and vibration, a fitting pipeline for more helis, forward flight, autorotation |
 | [`fitting/`](fitting/README.md) | fitting a heli preset from blackbox logs, and validating it by replaying the real flight through the SITL; gyro chip noise (`sensors/`) and per-heli vibration and fits (`helis/`) |
 | [`CONTRIBUTING_LOGS.md`](CONTRIBUTING_LOGS.md) | how to log a flight for the sim: setup, a manoeuvre card, the heli file, checking a log with `fitting/scripts/intake.py` |
-| [`RADIO_LINK.md`](RADIO_LINK.md) | draft of an interface that brings the simulator's telemetry to the radio through a wireless USB dongle; not implemented yet |
+| [`RADIO_LINK.md`](RADIO_LINK.md) | the interface that brings the simulator's telemetry to the pilot's own radio, through a wireless USB dongle or a receiver on a USB-UART adapter: for makers of dongles and of simulators. `heli/fly.py` implements it; no real dongle was tried yet |
 | [`tests/`](tests/test_model.py) | unit tests of the models alone, without the firmware (`python3 -m unittest discover -s tests`); `fly_check.py` flies the simulator end to end |
 
 ## Quick start

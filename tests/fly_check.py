@@ -6,13 +6,15 @@ browser does: page, state stream, commands, and the sticks over the WebSocket.
     python3 tests/fly_check.py <rotorflight_SITL.elf>
 
 Two simulators run side by side on their own SITL_INSTANCE ports (--instance, default 51
-and the next one), in real time, about a minute:
+and the next one), in real time, about a minute, and one more after them:
 
   flight   arm, spool up, lift off, hover, every stick's direction, pause without a pilot,
            a crash, the reset and arming again
   server   what the web server serves and refuses, one pilot at a time, a firmware reboot as
            the Configurator's "Save and Reboot" does it, changing the heli and restoring its
            settings, and the way to the Configurator (a stand-in for its web build)
+  radio    after these two: a radio's dongle (a stand-in for the hardware) gets telemetry as
+           S.Port sensors and as CRSF, within its budget, and its scripts reach the firmware
 """
 import argparse
 import base64
@@ -32,6 +34,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'heli'))
+import radio_link as rl  # noqa: E402
 from gui_server import WS_REPLACED, parse_input  # noqa: E402
 from heli_bridge import msp_frame  # noqa: E402
 
@@ -396,15 +399,166 @@ def server(check, elf, instance, heli):
         sim.close()
 
 
+class Dongle:
+    """A wireless USB dongle with a radio, and the page that connects it."""
+
+    def __init__(self, page, tell):
+        """tell(n): the n-th message, every 20 ms, or None."""
+        self.ws, self.head = page.websocket('/radio')
+        self.ws.settimeout(5)
+        self.page, self.tell, self.open = page, tell, True
+        self.splitter, self.frames, self.status, self.channels = rl.Splitter(), [], {}, None
+        for run in (self.send, self.receive):
+            threading.Thread(target=run, daemon=True).start()
+
+    def send(self):
+        n = 0
+        while self.open:
+            data = self.tell(n)
+            n += 1
+            for i in range(0, len(data or b''), 62):
+                self.write(data[i:i + 62])
+            time.sleep(0.02)
+
+    def write(self, data):
+        try:
+            self.ws.sendall(self.page.frame(2, data))
+        except OSError:
+            self.open = False
+
+    def exactly(self, n):
+        data = b''
+        while len(data) < n:
+            part = self.ws.recv(n - len(data))
+            if not part:
+                raise OSError
+            data += part
+        return data
+
+    def receive(self):
+        try:
+            while self.open:
+                head = self.exactly(2)
+                size = head[1] if head[1] < 126 else struct.unpack('>H', self.exactly(2))[0]
+                data = self.exactly(size)
+                if head[0] == 0x82:
+                    self.frames += [(time.time(), f) for f in self.splitter.feed(data)]
+                elif head[0] == 0x81:
+                    message = json.loads(data)
+                    if 'channels' in message:
+                        self.channels = message['channels']
+                    else:
+                        self.status = message
+        except OSError:
+            self.open = False
+
+    def wait(self, ok, timeout):
+        end = time.time() + timeout
+        while time.time() < end:
+            if ok():
+                return True
+            time.sleep(0.02)
+        return False
+
+    def records(self):
+        return [r for _, f in list(self.frames) if f[2] == rl.SPORT for r in rl.parse_sport(f[3:-1])]
+
+    def values(self):
+        """The newest value of every S.Port sensor."""
+        return {r[2] | r[3] << 8: struct.unpack('<I', r[4:])[0] for r in self.records() if r[1] == rl.SPORT_DATA}
+
+    def rate(self, seconds):
+        """Bytes/s over this time."""
+        self.frames.clear()
+        time.sleep(seconds)
+        return sum(len(f) if f[2] != rl.SPORT else len(f) - 6 for _, f in list(self.frames)) / seconds
+
+    def close(self):
+        self.open = False
+        self.ws.close()
+
+
+def radio(check, elf, instance, heli):
+    sim = Sim(elf, instance, '--heli', heli)
+    page = sim.page
+    try:
+        page.take_sticks()
+        if not check('the firmware is ready', page.wait(lambda s: s['fc'] == 'ok' and s['blockers'] == [], 45) is not None):
+            return print(sim.output())
+
+        # one that is a joystick for the sticks and speaks S.Port to its radio
+        budget = 320
+        d = Dongle(page, lambda n: rl.info_frame(7, budget, formats=rl.FORMAT_SPORT)
+                   if n % 25 == 0 else None)
+        check('a dongle connects', d.head.startswith(b'HTTP/1.1 101'))
+        check('S.Port: the firmware restarts for the telemetry', d.wait(lambda: d.status.get('setup') == 'wait', 8), str(d.status))
+        ok = d.wait(lambda: d.status.get('setup') == 'ok' and d.values(), 30)
+        if not check('S.Port: sensors arrive', ok, str(d.status)):
+            return print(sim.output())
+        page.wait(lambda s: s['fc'] == 'ok' and s['blockers'] == [], 20)
+        page.sw[0] = 1
+        check('arms on the sticks that now go over CRSF', page.wait(lambda s: s['armed'], 5) is not None, str(page.state['blockers']))
+        page.sw[1] = 2
+        target = json.loads(page.request('GET', '/config')[2])['rpm']
+        check('spools up', page.wait(lambda s: abs(s['rpm'] - target) < 0.03 * target, 30) is not None)
+        time.sleep(1.5)
+        v, s = d.values(), page.state
+        check('S.Port: headspeed as in the simulator', abs(v.get(0x0500, 0) - s['rpm']) < 0.03 * target, '%s, %d' % (v.get(0x0500), s['rpm']))
+        check('S.Port: battery voltage as in the simulator', abs(v.get(0x0210, 0) / 100 - s['volts']) < 1.0,
+              '%.2f, %.2f V' % (v.get(0x0210, 0) / 100, s['volts']))
+        rate = d.rate(3.0)
+        check('S.Port: within the budget', 0.3 * budget < rate <= 1.05 * budget, '%.0f of %d bytes/s, %d sensors' % (rate, budget, len(v)))
+        t = time.time()
+        d.write(rl.sport_frame([bytes([rl.SPORT_REQUEST_ID, rl.SPORT_READ, 0x30, 0, 112, 0, 0, 0])], rl.FLIGHT_CONTROLLER, rl.RECEIVER))
+        d.wait(lambda: sum(r[1] == rl.SPORT_REPLY for r in d.records()) >= 2, 3)
+        time.sleep(0.5)
+        reply = [r[2:] for r in d.records() if r[1] == rl.SPORT_REPLY]
+        size = reply[0][1] if reply else 0
+        check('S.Port: a script reads the PID gains', reply and reply[0][2] == 112 and len(reply) == -(-(size + 2) // 5),
+              '%d bytes in %d pieces, %.1f s' % (size, len(reply), time.time() - t - 0.5))
+        d.close()
+
+        # one that carries CRSF, the sticks as well; its radio is switched off later
+        sticks = [1500 + 20 * i for i in range(16)]
+        state = {'on': True}
+
+        def tell(n):
+            info = rl.info_frame(7 if state['on'] else 0, 146) if n % 25 == 0 else b''
+            return (rl.rc_frame(sticks) if state['on'] else b'') + info
+        d = Dongle(page, tell)
+        check('CRSF: no restart of the firmware with the rotor turning', d.wait(lambda: d.status.get('setup') == 'land', 5), str(d.status))
+        check('CRSF: its channels for the page', d.channels and max(abs(a - b) for a, b in zip(d.channels, sticks)) < 0.4, str(d.channels))
+        page.sw[:2] = 0, 0
+        ok = d.wait(lambda: d.status.get('setup') == 'ok' and d.status.get('sent', 0) and page.state['fc'] == 'ok', 30)
+        d.frames.clear()
+        check('CRSF: the firmware\'s own frames after disarming', ok and d.wait(lambda: any(f[2] == rl.ROTORFLIGHT_SENSORS for _, f in d.frames), 5),
+              str(d.status))
+        rate = d.rate(3.0)
+        check('CRSF: within the budget', 20 < rate <= 1.1 * 146, '%.0f of 146 bytes/s' % rate)
+        d.write(rl.frame(rl.DEVICE_PING, bytes([0, rl.RADIO])))
+        d.write(rl.frame(rl.MSP_REQUEST, bytes([rl.FLIGHT_CONTROLLER, rl.RADIO, 0x30, 0, 1])))
+        check('CRSF: answers a device ping', d.wait(lambda: any(f[2] == 0x29 and b'Rotorflight' in f for _, f in d.frames), 3))
+        check('CRSF: answers a script', d.wait(lambda: any(f[2] == rl.MSP_RESPONSE for _, f in d.frames), 3))
+        state['on'] = False
+        check('radio off: the page is told', d.wait(lambda: d.status.get('lost'), 2), str(d.status))
+        check('radio off: no telemetry', d.rate(1.0) == 0)
+        state['on'] = True
+        check('radio on again', d.wait(lambda: d.status.get('linked'), 2) and d.rate(2.0) > 0)
+        d.close()
+        check('the simulator goes on without the dongle', page.wait(lambda s: s['fc'] == 'ok' and not s['paused'], 3) is not None)
+    finally:
+        sim.close()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('elf')
     ap.add_argument('--heli', default='fbl700')
     ap.add_argument('--instance', type=int, default=51)
-    ap.add_argument('--only', choices=('flight', 'server'))
+    ap.add_argument('--only', choices=('flight', 'server', 'radio'))
     a = ap.parse_args()
     elf = os.path.abspath(a.elf)
-    jobs = [(n, f) for n, f in (('flight', flight), ('server', server)) if a.only in (None, n)]
+    jobs = [(n, f) for n, f in (('flight', flight), ('server', server), ('radio', radio)) if a.only in (None, n)]
     checks = []
 
     def run(name, f, instance):
@@ -415,10 +569,11 @@ def main():
         except Exception as e:
             c('no exception', False, '%s: %s' % (type(e).__name__, e))
     threads = [threading.Thread(target=run, args=(n, f, a.instance + i)) for i, (n, f) in enumerate(jobs)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+    for together in (threads[:2], threads[2:]):
+        for t in together:
+            t.start()
+        for t in together:
+            t.join()
     failed = sum(c.failed for c in checks)
     print('%d checks, %d failed' % (sum(c.count for c in checks), failed))
     return 1 if failed or not all(c.count for c in checks) else 0

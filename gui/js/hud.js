@@ -54,6 +54,7 @@ export class Hud {
     if (state.fc === "boot") return this.setStatus("wait", "The flight controller is starting…");
     if (input.replaced) return this.setStatus("error", "Another window has the sticks. Reload this one to take them back");
     if (!input.socket) return this.setStatus("wait", "Connecting the sticks…");
+    if (input.radioLost) return this.setStatus("error", "Radio lost. Switch it on again, or disconnect the dongle under Controller");
     if (input.busy || input.learning) return this.setStatus("wait", "Setting up the controller: the heli doesn't get your sticks meanwhile");
     if (state.crash) return this.setStatus("error", `Crashed: ${state.crash}`);
     if (state.paused) return this.setStatus("wait", "Paused (P)");

@@ -7,7 +7,8 @@ flying field in the browser.
 
 Opens http://127.0.0.1:5780/ - the page shows the field and reads the sticks: a radio or
 gamepad on USB, or the keyboard. It changes to another heli and opens the Configurator
-(web_configurator.py; another one connects to tcp://127.0.0.1:5762). "Save and Reboot" works: the SITL is started again
+(web_configurator.py; another one connects to tcp://127.0.0.1:5762). Through a wireless USB
+dongle the radio gets the heli's telemetry (radio_link.py). "Save and Reboot" works: the SITL is started again
 on the same configuration, which stays in the run directory (work/<heli>/) between flights.
 
 The physics and the lockstep are heli_bridge.py's: one model step per 250 us gyro cycle.
@@ -36,6 +37,7 @@ import webbrowser
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import heli_bridge as hb                                      # noqa: E402
+import radio_link                                             # noqa: E402
 from configs import load_dump                                 # noqa: E402
 from gui_server import DEFAULT_PORT, GuiServer                # noqa: E402
 from heli_model import body_to_earth, euler, load_model, resolve   # noqa: E402
@@ -193,6 +195,8 @@ class Firmware:
     def __init__(self, elf, rundir, commands):
         self.elf, self.rundir, self.commands = elf, rundir, commands
         self.proc = self.log = self.msp = self.swash = None
+        self.radio = None                # CRSF UART, once a radio's telemetry was wanted
+        self.radio_rate = None           # bytes/s of telemetry to set up at the next boot
         self.ready = False
         self.error = None
         self.boots = 0
@@ -206,7 +210,7 @@ class Firmware:
     def forget(self):
         """Back to the heli's original settings at the next boot. Only this tool's own marker
         and the SITL's store go: the blackbox flash stays."""
-        for name in ('configured', 'eeprom.bin'):
+        for name in ('configured', 'eeprom.bin', 'radio'):
             if os.path.exists(os.path.join(self.rundir, name)):
                 os.remove(os.path.join(self.rundir, name))
 
@@ -221,12 +225,20 @@ class Firmware:
             self.close()
             if not os.path.isfile(self.configured):
                 self._configure()
+            if self.radio_rate and self.radio_rate != self.radio_configured:
+                self._cli(radio_link.firmware_commands(self.radio_rate))
+                with open(self.radio_file, 'w') as f:
+                    f.write('%d\n' % self.radio_rate)
             self._start('fly', True)
             self.msp = socket.create_connection(('127.0.0.1', hb.uart_port(1)), timeout=3)
             # until the first FDM packet the firmware runs on host time and answers
             self.swash = Swash.from_msp(lambda cmd: hb.msp_request(self.msp, cmd))
             self.msp.sendall(hb.msp_frame(hb.MSP_ACC_CALIBRATION))
             self.msp.setblocking(False)
+            if self.radio_configured:
+                self.radio = socket.create_connection(('127.0.0.1', hb.uart_port(3)), timeout=3)
+                self.radio.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                self.radio.setblocking(False)
             self.boots += 1
             self.ready = not self.stopping
         except Exception as e:            # shown in the page and on the console by the loop
@@ -243,13 +255,30 @@ class Firmware:
         """First flight in this directory: defaults, then the heli's settings by CLI."""
         subprocess.run([self.elf], cwd=self.rundir, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, timeout=30)
+        self._cli(self.commands)
+        with open(self.configured, 'w') as f:
+            f.write('\n'.join(self.commands) + '\n')
+
+    def _cli(self, commands):
         self._start('config', False)
-        hb.cli(hb.uart_port(1), self.commands + ['save'])
+        hb.cli(hb.uart_port(1), commands + ['save'])
         for ln in hb.cli.rejected:
             print('CLI rejected:', ln.strip())
         self.proc.wait(15)                # save reboots
-        with open(self.configured, 'w') as f:
-            f.write('\n'.join(self.commands) + '\n')
+        self.log.close()
+
+    @property
+    def radio_file(self):
+        return os.path.join(self.rundir, 'radio')
+
+    @property
+    def radio_configured(self):
+        """Bytes/s of telemetry the stored settings send to a radio; None: no radio so far."""
+        try:
+            with open(self.radio_file) as f:
+                return int(f.read())
+        except (OSError, ValueError):
+            return None
 
     def send(self, cmd, payload=b''):
         try:
@@ -268,9 +297,10 @@ class Firmware:
         return self.proc is not None and self.proc.poll() is not None
 
     def close(self):
-        if self.msp:
-            self.msp.close()
-            self.msp = None
+        for connection in (self.msp, self.radio):
+            if connection:
+                connection.close()
+        self.msp = self.radio = None
         if self.proc and self.proc.poll() is None:
             self.proc.terminate()
             try:
@@ -281,9 +311,11 @@ class Firmware:
             self.log.close()
             self.log = None
 
-    def again(self):
+    def again(self, radio_rate=None):
         """This firmware, not started yet."""
-        return Firmware(self.elf, self.rundir, self.commands)
+        new = Firmware(self.elf, self.rundir, self.commands)
+        new.radio_rate = radio_rate
+        return new
 
     def shutdown(self):
         self.stopping = True
@@ -295,7 +327,8 @@ class Firmware:
 class Simulator:
     """One heli on the field: the model, what drives it, crashes and resets."""
 
-    def __init__(self, craft, wind_level='off'):
+    def __init__(self, craft, wind_level='off', radio=None):
+        self.link = radio or radio_link.RadioLink()
         self.take(craft)
         self.out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.out.bind(('127.0.0.1', hb.OUTPUT_PORT))
@@ -332,6 +365,7 @@ class Simulator:
         """Another heli on the field, in the same place and wind."""
         self.take(craft)
         self.drain()
+        self.link.firmware_gone()
         self.pulses, self.replies, self.status = (0.0,) * 8, MspStream(), None
         self.fall_speed = 0.0
         self.set_wind(self.wind_level)
@@ -365,6 +399,7 @@ class Simulator:
     def rebooted(self):
         """The firmware starts over: its replies and its switch history with it."""
         self.drain()
+        self.link.firmware_gone()
         self.replies = MspStream()
         self.status = None
         self.ctrl = (0.0,) * 5
@@ -403,7 +438,10 @@ class Simulator:
     def step(self):
         heli, n = self.heli, self.n
         if n % RC_EVERY == 0:
-            self.fw.send(hb.MSP_SET_RAW_RC, struct.pack('<8H', *self.rc_frame()))
+            rc = self.rc_frame()
+            self.fw.send(hb.MSP_SET_RAW_RC, struct.pack('<8H', *rc))
+            if self.fw.radio:            # with a radio the firmware takes these, and not those over MSP
+                self.link.exchange(self.fw.radio, rc, RC_EVERY * DT, n % STATUS_EVERY == 0)
             if n % STATUS_EVERY == 0:
                 self.fw.send(hb.MSP_STATUS)
             for cmd, payload in self.replies.feed(self.fw.receive()):
@@ -534,15 +572,30 @@ def fly(sim, gui, hangar, seconds=None):
                 gui.config = hangar.page_config(sim.craft)
                 print('%s at %d rpm. Configuration: %s' % (sim.craft.title, sim.craft.rpm, sim.fw.rundir), flush=True)
                 paused_by_user = False
+                want = sim.link.rate()
+                if want and not radio_link.rate_fits(sim.fw.radio_configured, want):
+                    sim.fw.radio_rate = want
                 boot(sim, gui)
             elif name == 'defaults':
                 sim.fw.shutdown()
-                sim.fw = sim.craft.fw = sim.fw.again()
+                sim.fw = sim.craft.fw = sim.fw.again(sim.link.rate())
                 sim.fw.forget()
                 sim.rebooted()
                 sim.reset('defaults')
                 sim.fw.boot()
         fw = sim.fw
+        want = sim.link.rate() if fw.ready else None
+        if want and sim.status and not radio_link.rate_fits(fw.radio_configured, want):
+            # a radio's telemetry is a setting of the firmware: it restarts once
+            sim.link.setup = 'wait' if sim.heli.on_ground and not sim.status[0] else 'land'
+            if sim.link.setup == 'wait':
+                sim.fw.shutdown()
+                fw = sim.fw = sim.craft.fw = sim.fw.again(want)
+                sim.rebooted()
+                print('telemetry for the radio, %d bytes/s: the firmware restarts' % want, flush=True)
+                fw.boot()
+        elif want:
+            sim.link.setup = 'ok'
         if fw.error:
             gui.publish(sim.state('error', speed, True))
             raise RuntimeError(fw.error)
@@ -718,14 +771,15 @@ def main():
         craft = hangar.first()
     except (ValueError, TypeError) as e:
         ap.error('--heli: %s' % e)
+    radio = radio_link.RadioLink()
     gui = GuiServer(hangar.page_config(craft),
                     {'reset': None, 'pause': None, 'wind': tuple(WINDS), 'heli': tuple(hangar.choices),
-                     'defaults': None}, port=a.port)
+                     'defaults': None}, port=a.port, radio=radio)
     gui.start()
     print('%s at %d rpm. Flying field: %s' % (craft.title, craft.rpm, gui.url))
     print('Configurator: tcp://127.0.0.1:%d. Configuration: %s. Ctrl-C ends.'
           % (hb.uart_port(2), craft.fw.rundir), flush=True)
-    sim = Simulator(craft, a.wind)
+    sim = Simulator(craft, a.wind, radio)
     configurator = WebConfigurator(os.path.join(a.dir, 'configurator'), hb.uart_port(2),
                                    lambda: sim.fw.ready and not sim.fw.exited, gui.port + 1, a.configurator)
     configurator.start()

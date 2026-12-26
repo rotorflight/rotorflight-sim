@@ -4,6 +4,7 @@
   GET  /config      what does not change during a flight (heli, pilot, wind levels)
   GET  /stream      Server-Sent Events, one JSON state per published step
   GET  /rc          WebSocket: the pilot's sticks and switches, browser -> simulator
+  GET  /radio       WebSocket: a radio's dongle, both ways (radio_link.py)
   POST /cmd         {"cmd": "reset"}, {"cmd": "wind", "value": "light"}, ...
 
 Ported from Wingflight's simulator (wingflight-sitl-hitl, sitl/sim_gui.py); the sticks are
@@ -145,6 +146,8 @@ class _Handler(LocalHandler):
             return self._stream()
         if path == '/rc':
             return self._websocket()
+        if path == '/radio' and self.gui.radio:
+            return self._radio()
         return self._static(path)
 
     def _static(self, path):
@@ -192,6 +195,51 @@ class _Handler(LocalHandler):
         finally:
             self.gui.pilot_gone(pilot)
 
+    def _radio(self):
+        """Binary messages: the dongle's bytes, both ways. Text: the page's settings, and for
+        the page the channels and the state of the link."""
+        if not self._accept_websocket():
+            return
+        self.max_message = 4096
+        link = self.gui.radio
+        _, out = link.attach()
+        threading.Thread(target=self._radio_out, args=(link, out), name='radio-out', daemon=True).start()
+        try:
+            while not self.gui.stopping:
+                opcode, payload = self._ws_read()
+                if opcode in (1, 2):
+                    link.receive(out, payload if opcode == 2 else payload.decode('utf-8', 'replace'))
+                elif opcode == 9:
+                    self._ws_send(10, payload)
+                elif opcode != 10:
+                    return
+        except (OSError, EOFError, ValueError):
+            pass
+        finally:
+            link.detach(out)
+
+    def _radio_out(self, link, out):
+        next_status = 0.0
+        try:
+            while True:
+                now = time.monotonic()
+                if now >= next_status:
+                    next_status = now + 0.2
+                    status = link.status()
+                    if status:
+                        self._ws_send(1, status.encode())
+                try:
+                    item = out.get(timeout=max(0.0, next_status - now))
+                except queue.Empty:
+                    continue
+                if item is None:                        # another page has the radio, or this one left
+                    self._ws_send(8, struct.pack('>H', WS_REPLACED))
+                    self.connection.shutdown(socket.SHUT_RD)
+                    return
+                self._ws_send(2 if isinstance(item, bytes) else 1, item if isinstance(item, bytes) else item.encode())
+        except OSError:
+            pass
+
     def do_POST(self):
         if not self._is_local():
             self.close_connection = True        # the body stays unread
@@ -224,8 +272,9 @@ class LocalServer(ThreadingHTTPServer):
 
 
 class GuiServer:
-    def __init__(self, config, commands, port=DEFAULT_PORT):
-        """commands: name -> allowed values, or None for a command without one."""
+    def __init__(self, config, commands, port=DEFAULT_PORT, radio=None):
+        """commands: name -> allowed values, or None for a command without one. radio: a RadioLink."""
+        self.radio = radio
         self.config = config
         self.commands = commands
         self.stopping = False

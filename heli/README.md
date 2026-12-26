@@ -11,6 +11,7 @@ library is used.
 | `presets/` | the fitted presets as parameter files on `Fitted`: `stratos200` (200 size, direct drive, motorized tail, in a Bo 105 fuselage, from its blackbox logs), `stratos200_sport` (the same heli without the fuselage, from one flight log; not validated by a replay) and `m7r` (OMP M7R, 700 class, servo tail, 12S, from one sport flight); their `notes` say how each number was found |
 | `physical.py` | `PhysicalHeli`: a flybarless heli computed from physical data instead of fitted - parts, blades, hub, drive and pack from `airframes/<name>.json` (`fbl700`: a generic 700, 12S; `fbl500`: a generic 500, 6S; `bo105_700` and `bo105_500`: Bo 105 scale helis with four blades); its docstring lists what is and is not modelled |
 | `fly.py`, `gui_server.py`, `web_configurator.py` | the flight simulator: the SITL and a model in real time, flown by hand from the page in `../gui/`, and the Configurator beside it |
+| `radio_link.py` | telemetry of the simulated heli on the pilot's radio, through a USB dongle ([`RADIO_LINK.md`](../RADIO_LINK.md)) |
 | `heli_bridge.py` | starts the SITL, configures it over the CLI, runs the lockstep loop, flies a scripted flight or replays recorded sticks |
 | `swash.py` | inverse swash mixing: servo pulses back to roll/pitch/collective, from the servo and mixer configuration read over MSP, so the model feels servo travel, speed limits and the cyclic ring |
 | `esc.py` | HobbyWing V4 telemetry from the model on UART3 (`--esc hw4`) |
@@ -220,6 +221,12 @@ opens `http://127.0.0.1:5780/`.
   sticks and switches and calibrates their travel) or every control on its own, with direction,
   deadband and stick mode 1-4. It is kept in the browser, per device. While it is being set up
   the heli gets no sticks, and in the air the clock stops.
+- **Telemetry on your radio** (under Controller) connects a wireless simulator dongle, or a receiver
+  on a USB-UART adapter, in Chrome or Edge. The radio gets the heli's telemetry and its Rotorflight
+  scripts reach the simulated flight controller. The firmware restarts once to set this up. The
+  dongle has to support [`RADIO_LINK.md`](../RADIO_LINK.md); an ExpressLRS receiver should do so as
+  it is. No real one was tried yet. Use a model of its own on the radio, and keep real helis without
+  power.
 - The keyboard: `W`/`S` collective, `A`/`D` yaw, arrows cyclic, `1` arm, `2` motor, `3` throttle
   hold (autorotation), `4` angle/acro, `Space` rescue, `R` reset, `V` view (pilot, chase,
   inspect: drag and wheel), `K` canopy.
