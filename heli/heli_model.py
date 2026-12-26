@@ -757,17 +757,24 @@ def subclass(base, name, p, path):
     return type(name, (base,), attrs)
 
 
-def preset(name, cls_name):
+def preset(name, cls_name, base=Fitted):
     path = os.path.join(PRESET_DIR, name + '.json')
-    return subclass(Fitted, cls_name, read_params(path), path)
+    return subclass(base, cls_name, read_params(path), path)
 
 
 # The fitted presets: their numbers and how they were found live in heli/presets/*.json
 Stratos200 = preset('stratos200', 'Stratos200')
 M7R = preset('m7r', 'M7R')
 
-MODELS = {'blade360': Heli, 'stratos200': Stratos200, 'm7r': M7R}
-BASES = dict(MODELS, fitted=Fitted)
+# Computed from an airframe's parts instead of fitted. Imported here: physical.py builds on Heli
+from physical import PhysicalHeli  # noqa: E402
+
+BASES = {'physical': PhysicalHeli}
+Fbl700 = preset('fbl700', 'Fbl700', PhysicalHeli)
+Fbl500 = preset('fbl500', 'Fbl500', PhysicalHeli)
+
+MODELS = {'blade360': Heli, 'stratos200': Stratos200, 'm7r': M7R, 'fbl700': Fbl700, 'fbl500': Fbl500}
+BASES.update(MODELS, fitted=Fitted)
 
 
 def trained_models():

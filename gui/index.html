@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rotorflight Simulator</title>
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three/three.module.js" } }
+  </script>
+  <script type="module" src="js/main.js"></script>
+</head>
+<body>
+  <canvas id="view" aria-label="Flying field"></canvas>
+
+  <div id="hud">
+    <div id="top">
+    <div id="status" class="panel" role="status">
+      <span id="dot"></span><span id="status-text">Connecting to the simulator…</span>
+    </div>
+
+    <div id="controls" class="panel">
+      <button id="helis" title="Fly another heli" aria-expanded="false">Heli</button>
+      <button id="bench" title="Change this heli's settings in the Rotorflight Configurator" aria-expanded="false">Configurator</button>
+      <button id="radio" title="Set up the radio, gamepad or keyboard (C)" aria-expanded="false">Controller <kbd>C</kbd></button>
+      <button id="reset" title="Back to the start point with a full battery (R)">Reset <kbd>R</kbd></button>
+      <button id="pause" title="Pause (P)">Pause <kbd>P</kbd></button>
+      <button id="camera" title="Pilot, chase, or a close look: drag to turn, wheel to move (V)">View: pilot <kbd>V</kbd></button>
+      <button id="canopy" title="Canopy on or off (K)" aria-pressed="true">Canopy <kbd>K</kbd></button>
+      <button id="zoom" title="Zoom in on a distant heli (Z)" aria-pressed="true">Auto-zoom <kbd>Z</kbd></button>
+      <button id="sound" title="Sound (M)" aria-pressed="false">Sound <kbd>M</kbd></button>
+      <span id="wind" role="group" aria-label="Wind"></span>
+      <button id="fullscreen" title="Fullscreen (F)">Fullscreen <kbd>F</kbd></button>
+      <button id="hide" title="Hide or show this overlay (H)">Hide <kbd>H</kbd></button>
+    </div>
+    </div>
+
+    <div id="flight" class="panel">
+      <canvas id="horizon" width="144" height="144" aria-label="Attitude"></canvas>
+      <dl>
+        <div><dt>Headspeed</dt><dd><b id="v-rpm">–</b> rpm</dd></div>
+        <div><dt>Height</dt><dd><b id="v-height">–</b> m</dd></div>
+        <div><dt>Speed</dt><dd><b id="v-speed">–</b> m/s</dd></div>
+        <div><dt>Climb</dt><dd><b id="v-climb">–</b> m/s</dd></div>
+        <div><dt>Distance</dt><dd><b id="v-distance">–</b> m</dd></div>
+        <div><dt>Collective</dt><dd><b id="v-collective">–</b> %</dd></div>
+        <div><dt>Throttle</dt><dd><b id="v-throttle">–</b> %</dd></div>
+        <div><dt>Current</dt><dd><b id="v-current">–</b> A</dd></div>
+        <div><dt>Battery</dt><dd><b id="v-battery">–</b> <span id="v-volts"></span></dd></div>
+        <div><dt>Load</dt><dd><b id="v-load">–</b> g</dd></div>
+        <div><dt>Wind</dt><dd><b id="v-wind">–</b> m/s</dd></div>
+        <div><dt>Heli</dt><dd id="heli-name">–</dd></div>
+      </dl>
+    </div>
+
+    <div id="pilot" class="panel">
+      <canvas id="sticks" width="300" height="140" aria-label="Sticks"></canvas>
+      <div id="switches">
+        <button id="arm" aria-pressed="false">Arm <kbd>1</kbd></button>
+        <button id="motor" aria-pressed="false">Motor <kbd>2</kbd></button>
+        <button id="hold" aria-pressed="false" title="Throttle hold: the motor idles, the heli autorotates">Hold <kbd>3</kbd></button>
+        <button id="acro" aria-pressed="false" title="Angle levels itself, acro is the rate mode helis are flown in">Mode: angle <kbd>4</kbd></button>
+        <button id="rescue" aria-pressed="false" title="Rescue while held">Rescue <kbd>Space</kbd></button>
+      </div>
+      <p id="keys">Collective <kbd>W</kbd><kbd>S</kbd> &nbsp; Yaw <kbd>A</kbd><kbd>D</kbd> &nbsp; Cyclic <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd></p>
+    </div>
+
+    <div id="toast" role="status"></div>
+  </div>
+
+  <section id="heli-panel" class="panel dialog" aria-labelledby="heli-title" hidden>
+    <header><h2 id="heli-title">Choose a heli</h2><button class="close" aria-label="Close">✕</button></header>
+    <div id="heli-list"></div>
+    <p class="hint">Each heli keeps its own settings.</p>
+  </section>
+
+  <section id="bench-panel" class="panel dialog" aria-labelledby="bench-title" hidden>
+    <header><h2 id="bench-title">Heli settings</h2><button class="close" aria-label="Close">✕</button></header>
+    <p>This heli flies on the real Rotorflight firmware. Change it with the Rotorflight Configurator, as you would on the workbench.</p>
+    <p><a id="configurator" class="button primary" target="rotorflight-configurator" href="">Open the Configurator</a></p>
+    <p class="hint">It opens in a tab of its own and connects by itself. Leave the heli on the ground, disarmed. The first time it needs the internet.</p>
+    <p class="hint">What you save there stays with <span id="bench-heli"></span> until you restore the original settings.</p>
+    <p class="hint">An installed Configurator works too if it supports this firmware: choose Manual Selection and connect to <code id="address"></code>.</p>
+    <button id="defaults">Restore original settings</button>
+  </section>
+
+  <section id="controller" class="panel dialog" aria-labelledby="controller-title" hidden>
+    <header><h2 id="controller-title">Controller</h2><button class="close" aria-label="Close">✕</button></header>
+    <div class="options">
+      <label>Fly with <select id="device"></select></label>
+      <label>Stick mode <select id="stick-mode"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+    </div>
+    <p id="no-device" class="hint">No radio or gamepad found. Connect it on USB (a radio in joystick mode) and move a stick.</p>
+    <div id="device-settings">
+      <div id="raw" aria-label="Everything the controller sends"></div>
+      <div class="options">
+        <button id="guide" class="primary">Set up step by step</button>
+        <button id="restore">Restore defaults</button>
+        <label>Deadband <input id="deadband" type="range" min="0" max="20" step="1"> <output id="deadband-value"></output></label>
+      </div>
+      <div id="guide-box" hidden>
+        <p id="guide-count" class="hint"></p>
+        <p id="guide-text" role="status"></p>
+        <p id="guide-note" role="alert"></p>
+        <button id="guide-next" class="primary">Next</button>
+        <button id="guide-cancel">Cancel</button>
+      </div>
+      <h3>Sticks</h3>
+      <div id="stick-rows"></div>
+      <h3>Switches</h3>
+      <div id="switch-rows"></div>
+    </div>
+    <p id="keyboard-help" class="hint">Keyboard: collective <kbd>W</kbd><kbd>S</kbd>, yaw <kbd>A</kbd><kbd>D</kbd>, cyclic with the arrows, switches <kbd>1</kbd>–<kbd>4</kbd>, rescue <kbd>Space</kbd>.</p>
+  </section>
+
+  <div id="fatal" hidden></div>
+</body>
+</html>

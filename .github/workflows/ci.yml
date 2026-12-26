@@ -109,6 +109,13 @@ jobs:
     - name: Rescue check, 700 class (OMP M7R preset, governor)
       run: python3 heli/heli_bridge.py firmware/obj/main/rotorflight_SITL.elf --model m7r --governor 1800 --rescue --check
 
+    - name: Hover and rescue checks, the 500 and the 700 computed from physical data
+      run: |
+        python3 heli/heli_bridge.py firmware/obj/main/rotorflight_SITL.elf --model fbl500 --seconds 34 --governor 2300 --check
+        python3 heli/heli_bridge.py firmware/obj/main/rotorflight_SITL.elf --model fbl500 --governor 2300 --rescue --check
+        python3 heli/heli_bridge.py firmware/obj/main/rotorflight_SITL.elf --model fbl700 --seconds 34 --governor 1800 --check
+        python3 heli/heli_bridge.py firmware/obj/main/rotorflight_SITL.elf --model fbl700 --governor 1800 --rescue --check
+
     - name: Hover and rescue checks of the trained helis (380, 500, Nimbus, 700 - fitting/helis/<heli>/model.json)
       run: |
         # the committed models of fitting/scripts/train.py, at their nominal headspeed: a

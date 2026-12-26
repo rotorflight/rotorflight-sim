@@ -1,0 +1,6 @@
+{
+ "base": "physical",
+ "description": "Generic 500-class flybarless helicopter, computed from its parts (heli/airframes/fbl500.json)",
+ "notes": ["No fitted numbers: masses, geometry, blades, hub, motor and pack go in, see heli/physical.py."],
+ "args": {"airframe": "fbl500"}
+}
