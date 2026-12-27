@@ -136,7 +136,7 @@ async function main() {
 
   const config = await configWhenReady();
   const scene = new THREE.Scene();
-  const field = new Field(scene, renderer);
+  const field = await Field.load(scene, renderer);
   const cameras = new Cameras(canvas);
   const setup = new ControllerSetup(input);
   new RadioLink(input, (text) => hud.toast(text));
@@ -220,8 +220,8 @@ async function main() {
     const position = heli.object.position;
     const [along, right, up] = state.vel;
     velocity.set(right, up, -along);
-    field.update(state, position, dt);
     cameras.update(position, velocity, dt);
+    field.update(state, position, dt, cameras.camera.position);
 
     toPilot.copy(cameras.camera.position).sub(position);
     const listener = toPilot.length();

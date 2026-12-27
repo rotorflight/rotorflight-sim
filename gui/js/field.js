@@ -1,11 +1,13 @@
-// The flying field: grass, runway, trees, hills, sky and a few objects to judge
-// distance by. Everything is generated, there are no asset files.
+// The flying field: a photo for the sky and the horizon (backdrop.js), trees and grass
+// (plants.js), and here the ground with the runway, and a few objects to judge distance by.
+// The pictures are in gui/assets, everything else is generated.
 //
 // Axes: the start point is the origin, the runway runs along -Z, its right-hand
 // side is +X. The model's ground is a flat plane, so everything in reach is flat too.
 import * as THREE from "three";
+import { Backdrop, EDGE, PHOTO_GLSL, SUN } from "./backdrop.js";
+import { Grass, trees } from "./plants.js";
 
-const SUN = new THREE.Vector3(0.55, 0.72, 0.42).normalize();   // behind the pilot's right shoulder
 // Moves a point along the sunlight to the ground (just above it).
 const ALONG_SUN = new THREE.Matrix4().set(
   1, -SUN.x / SUN.y, 0, 0,
@@ -13,8 +15,9 @@ const ALONG_SUN = new THREE.Matrix4().set(
   0, -SUN.z / SUN.y, 1, 0,
   0, 0, 0, 1);
 const SKYLIGHT = 1.0;                // strength of the light from the surroundings
-const HORIZON = "#c3d9e8";
+const HAZE = "#b4c3d2";
 const RUNWAY = { width: 11, from: -18, to: 165 };              // metres along the runway
+const LAWN = { z: -72, wide: 24, long: 105 };                  // mown: half its width and length around (0, z)
 
 function random(seed) {   // mulberry32: the field looks the same every time
   return () => {
@@ -37,143 +40,92 @@ const NOISE_GLSL = `
     return v;
   }`;
 
-function sky() {
-  const material = new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false, depthTest: false,
-    uniforms: { sun: { value: SUN }, horizon: { value: new THREE.Color(HORIZON) }, pale: { value: 0 } },
-    vertexShader: `
-      varying vec3 dir;
-      void main() { dir = position; gl_Position = projectionMatrix * mat4(mat3(modelViewMatrix)) * vec4(position, 1.0); }`,
-    fragmentShader: `
-      uniform vec3 sun, horizon; uniform float pale; varying vec3 dir;
-      ${NOISE_GLSL}
-      void main() {
-        vec3 d = normalize(dir);
-        float up = max(d.y, 0.0);
-        vec3 color = mix(horizon, vec3(0.075, 0.24, 0.62), 1.0 - exp(-up * 3.2));
-        float glow = max(dot(d, sun), 0.0);
-        color += vec3(1.0, 0.85, 0.6) * (0.22 * pow(glow, 12.0) + 4.0 * smoothstep(0.9994, 0.9998, glow));
-        vec2 p = d.xz / (up + 0.12) * 1.5;
-        float cover = smoothstep(0.50, 0.80, fbm(p + 3.0));
-        float shade = smoothstep(0.35, 0.9, fbm(p + 3.0 + sun.xz * 0.12));
-        color = mix(color, mix(vec3(1.0), vec3(0.72, 0.77, 0.84), shade), cover * smoothstep(0.02, 0.25, up) * 0.85);
-        color = mix(color, vec3(dot(color, vec3(0.2126, 0.7152, 0.0722))), pale);
-        gl_FragColor = vec4(color, 1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
-  });
-  const mesh = new THREE.Mesh(new THREE.SphereGeometry(100, 32, 24), material);
-  mesh.frustumCulled = false;
-  mesh.renderOrder = -10;
-  return mesh;
-}
+const glsl = (x) => x.toFixed(3);
 
-function grassTexture(rand) {
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 512;
-  const c = canvas.getContext("2d");
-  c.fillStyle = "#808080";
-  c.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 26000; i++) {
-    const v = 70 + rand() * 130;
-    c.strokeStyle = `rgba(${v},${v},${v * 0.9},.5)`;
-    const x = rand() * 512;
-    const y = rand() * 512;
-    c.beginPath();
-    c.moveTo(x, y);
-    c.lineTo(x + (rand() - 0.5) * 7, y + (rand() - 0.5) * 7);
-    c.stroke();
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  return texture;
-}
-
-function ground(rand, anisotropy) {
-  const detail = grassTexture(rand);
-  detail.anisotropy = anisotropy;
+// Meadow, mown lawn and runway are one surface. Each texture is laid twice, turned and in
+// another size, so that no pattern repeats.
+function ground(textures, backdrop) {
+  const { meadow, lawn, asphalt } = textures;
+  const length = RUNWAY.to - RUNWAY.from;
   const material = new THREE.MeshLambertMaterial({ color: "#ffffff" });
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.detail = { value: detail };
+    Object.assign(shader.uniforms, backdrop.uniforms, {
+      meadow: { value: meadow }, lawn: { value: lawn }, asphalt: { value: asphalt }, centre: { value: backdrop.centre },
+    });
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec2 field;")
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nfield = (modelMatrix * vec4(position, 1.0)).xz;");
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", `#include <common>
-        varying vec2 field; uniform sampler2D detail;
+        varying vec2 field; uniform sampler2D meadow, lawn, asphalt; uniform vec3 centre;
         ${NOISE_GLSL}
-        vec3 crop(vec2 p) {           // farmland: a patchwork of fields
-          p = mat2(0.94, -0.34, 0.34, 0.94) * p;
-          p.x += 40.0 * floor(p.y / 170.0);
-          vec2 cell = floor(p / vec2(230.0, 170.0));
-          float k = hash(cell + 7.3);
-          vec3 c = k < 0.4 ? vec3(0.15, 0.27, 0.055) : k < 0.65 ? vec3(0.25, 0.32, 0.08)
-                 : k < 0.85 ? vec3(0.46, 0.38, 0.16) : vec3(0.25, 0.18, 0.10);
-          vec2 e = abs(fract(p / vec2(230.0, 170.0)) - 0.5) * vec2(230.0, 170.0);
-          float hedge = smoothstep(4.0, 2.0, min(115.0 - e.x, 85.0 - e.y));
-          return mix(c * (0.94 + 0.12 * sin(p.x * 0.9)), vec3(0.05, 0.10, 0.03), hedge);
+        ${PHOTO_GLSL}
+        const mat2 TURNED = mat2(0.826, 0.563, -0.563, 0.826);
+        vec3 twice(sampler2D map, float size, vec3 mean) {
+          vec3 fine = texture2D(map, field / size).rgb;
+          vec3 coarse = texture2D(map, TURNED * field / (size * 4.3)).rgb;
+          return fine * mix(vec3(1.0), coarse / mean, 0.7);
+        }
+        float bar(float x, float half_) {            // 1 within half_ of 0, its edge a pixel wide
+          float w = max(fwidth(x), 0.004);
+          return (1.0 - smoothstep(half_ - 0.5 * w, half_ + 0.5 * w, abs(x))) * min(1.0, 2.0 * half_ / w);
         }`)
       .replace("#include <map_fragment>", `
-        // Two scales of blades, stretched in contrast: the ground rushing past is
-        // the main speed cue near the runway.
-        float near = texture2D(detail, field / 2.3).r * 0.55 + texture2D(detail, field.yx / 13.0).r * 0.45;
-        near = clamp((near - 0.5) * 2.4 + 0.5, 0.0, 1.0);
-        float patches = fbm(field * 0.045);
-        vec3 grass = mix(vec3(0.10, 0.20, 0.035), vec3(0.24, 0.31, 0.075), patches);
-        // The mown part, in stripes.
-        vec2 q = abs(field - vec2(0.0, -72.0)) - vec2(24.0, 105.0);
-        float mown = 1.0 - smoothstep(-0.4, 0.4, max(q.x, q.y));
-        vec3 lawn = vec3(0.20, 0.34, 0.075) * (0.9 + 0.2 * step(0.5, fract(field.x / 6.0))) * (0.85 + 0.3 * patches);
-        vec3 land = mix(grass, lawn, mown);
-        land = mix(land, crop(field), smoothstep(250.0, 262.0, length(field - vec2(0.0, -70.0)) + 30.0 * noise(field * 0.02)));
-        diffuseColor.rgb = land * (0.45 + 1.1 * near);`);
+        float broad = fbm(field * 0.035);
+        float patchy = fbm(field * 0.31 + 40.0);
+
+        // The meadow: seed heads and dry spots give it brown shades
+        vec3 land = twice(meadow, 2.7, vec3(0.117, 0.152, 0.030)) * (0.55 + 0.9 * patchy);
+        land *= mix(vec3(1.18, 0.82, 1.55), vec3(0.90, 0.92, 1.35), smoothstep(0.32, 0.62, broad));
+
+        vec2 q = abs(field - vec2(0.0, ${glsl(LAWN.z)})) - vec2(${glsl(LAWN.wide)}, ${glsl(LAWN.long)});
+        float mown = 1.0 - smoothstep(-0.25, 0.25, max(q.x, q.y) + 0.8 * (patchy - 0.5));
+        vec3 cut = twice(lawn, 1.7, vec3(0.058, 0.105, 0.021)) * (0.75 + 0.6 * patchy) * vec3(1.75, 1.6, 1.35);
+        cut = mix(cut, dot(cut, vec3(0.3, 0.6, 0.1)) * vec3(1.05, 1.0, 0.62), 0.42) * 0.92;
+        cut *= 0.94 + 0.12 * smoothstep(0.42, 0.58, abs(fract(field.x / 4.4) * 2.0 - 1.0));      // the mower went up and down
+        cut *= mix(vec3(1.22, 1.03, 1.0), vec3(0.92, 1.0, 0.95), smoothstep(0.35, 0.6, broad));   // dry spots
+        land = mix(land, cut, mown);
+
+        // The runway, its edge frayed by the grass
+        float along = -field.y - (${glsl(RUNWAY.from)});
+        float off = max(abs(field.x) - ${glsl(RUNWAY.width / 2)}, max(-along, along - ${glsl(length)}));
+        float paved = 1.0 - smoothstep(-0.03, 0.03, off + 0.30 * (noise(field * 2.3) - 0.35) * noise(field * 9.0 + 5.0));
+        if (paved > 0.0) {
+          float wear = fbm(field * vec2(0.9, 0.16) + 9.0);
+          vec3 tar = twice(asphalt, 2.1, vec3(0.058, 0.060, 0.061)) * vec3(2.62, 2.42, 2.2) * (0.70 + 0.55 * wear);
+          tar *= 1.0 - 0.16 * exp(-pow(abs(abs(field.x) - 0.9) / 0.5, 2.0));                     // where the wheels run
+          float grain = texture2D(asphalt, field / 0.9).g / 0.060;
+          float crack = bar(mod(along + 0.10 * (noise(vec2(field.x * 1.7, floor((along + 7.0) / 14.0) * 7.0)) - 0.5) + 7.0, 14.0) - 7.0, 0.014)
+                      + bar(abs(field.x) - 2.75 + 0.05 * noise(vec2(along * 0.8, 3.0)), 0.008);
+          tar *= 1.0 - 0.55 * min(1.0, crack);
+          float lines = bar(abs(field.x) - ${glsl(RUNWAY.width / 2 - 0.44)}, 0.09);
+          float dash = mod(along - 14.0, 12.0);
+          lines += bar(field.x, 0.12) * step(14.0, along) * step(along, ${glsl(length - 14)}) * bar(dash - 3.0, 3.0);
+          float end = min(along, ${glsl(length)} - along);
+          lines += bar(mod(field.x + 4.2 + 0.375, 1.5) - 0.75, 0.375) * step(abs(field.x), 4.2) * bar(end - 5.0, 3.0);
+          float paint = clamp(lines, 0.0, 1.0) * clamp(1.25 - 0.55 * grain * wear, 0.25, 0.95);
+          tar = mix(tar, vec3(0.66, 0.66, 0.63) * (0.85 + 0.15 * grain), paint);
+          land = mix(land, tar, paved);
+        }
+        diffuseColor.rgb = land;`)
+      .replace("#include <dithering_fragment>", `
+        // Towards its edge the ground becomes the photo's, which goes on behind it
+        vec2 way = field - centre.xz;
+        float r = length(way);
+        float there = smoothstep(${glsl(EDGE * 0.4)}, ${glsl(EDGE * 0.9)}, r);
+        if (there > 0.0) {
+          vec3 beyond = photo(normalize(vec3(way.x, -0.006 * r, way.y)), 0.012) * (0.86 + 0.28 * patchy);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, linearToOutputTexel(vec4(beyond, 1.0)).rgb, there);
+        }`);
   };
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(9000, 9000).rotateX(-Math.PI / 2), material);
+  const mesh = new THREE.Mesh(new THREE.CircleGeometry(EDGE, 128).rotateX(-Math.PI / 2), material);
   mesh.receiveShadow = true;
   mesh.renderOrder = -5;
   return mesh;
 }
 
-function runway(rand, anisotropy) {
-  const length = RUNWAY.to - RUNWAY.from;
-  const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 4096;
-  const c = canvas.getContext("2d");
-  const px = canvas.height / length;               // canvas y: far end at the top
-  const w = canvas.width / RUNWAY.width;
-  c.fillStyle = "#6f7275";
-  c.fillRect(0, 0, canvas.width, canvas.height);
-  for (let i = 0; i < 60000; i++) {
-    c.fillStyle = `rgba(${rand() < 0.5 ? "40,42,45" : "165,168,170"},${rand() * 0.22})`;
-    c.fillRect(rand() * 256, rand() * 4096, 1 + rand() * 2, 1 + rand() * 4);
-  }
-  c.strokeStyle = "rgba(35,36,38,.5)";
-  for (let y = 0; y < canvas.height; y += 14 * px) { c.beginPath(); c.moveTo(0, y); c.lineTo(256, y + 3); c.stroke(); }
-  c.fillStyle = "#eceeea";
-  c.fillRect(0.35 * w, 0, 0.18 * w, canvas.height);
-  c.fillRect(canvas.width - 0.53 * w, 0, 0.18 * w, canvas.height);
-  for (let m = 14; m < length - 14; m += 12) c.fillRect(128 - 0.12 * w, m * px, 0.24 * w, 6 * px);
-  for (const y of [2, length - 8]) {
-    for (let i = 0; i < 6; i++) c.fillRect((1.3 + i * 1.5) * w, y * px, 0.75 * w, 6 * px);
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = anisotropy;
-  // Lies in the ground plane: drawn right after it and without a depth test,
-  // because the depth buffer can't separate the two at a distance.
-  const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(RUNWAY.width, length).rotateX(-Math.PI / 2),
-    new THREE.MeshLambertMaterial({ map: texture, depthTest: false, depthWrite: false }));
-  mesh.position.z = -(RUNWAY.from + RUNWAY.to) / 2;
-  mesh.receiveShadow = true;
-  mesh.renderOrder = -4;
-  return mesh;
-}
-
 // Where the heli starts: a mat on the runway with a ring to come back to.
-function helipad(anisotropy) {
+function helipad(rand, anisotropy) {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 512;
   const c = canvas.getContext("2d");
@@ -190,6 +142,10 @@ function helipad(anisotropy) {
   c.textAlign = "center";
   c.textBaseline = "middle";
   c.fillText("H", 256, 268);
+  for (let i = 0; i < 9000; i++) {                 // used outdoors: dust and scuffs
+    c.fillStyle = `rgba(${rand() < 0.5 ? "20,24,18" : "190,185,165"},${rand() * 0.16})`;
+    c.fillRect(rand() * 512, rand() * 512, 1 + rand() * 3, 1 + rand() * 2);
+  }
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = anisotropy;
@@ -198,33 +154,6 @@ function helipad(anisotropy) {
   mesh.receiveShadow = true;
   mesh.renderOrder = -3;
   return mesh;
-}
-
-// A lumpy ball, darker underneath: one clump of leaves.
-function leaves(rand, detail) {
-  const geometry = new THREE.IcosahedronGeometry(1, detail);
-  const p = geometry.attributes.position;
-  const lumps = Array.from({ length: 7 }, () =>
-    new THREE.Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5).normalize());
-  const color = [];
-  const v = new THREE.Vector3();
-  for (let i = 0; i < p.count; i++) {
-    v.fromBufferAttribute(p, i).normalize();
-    const bump = lumps.reduce((m, l) => Math.max(m, v.dot(l)), 0);
-    const r = 0.78 + 0.3 * bump ** 3 + 0.05 * Math.sin(v.x * 17 + v.y * 23 + v.z * 13);
-    p.setXYZ(i, v.x * r, v.y * r, v.z * r);
-    const shade = 0.55 + 0.45 * (v.y * 0.5 + 0.5) + 0.12 * Math.sin(v.x * 29) * Math.sin(v.z * 31) + 0.08 * Math.sin(v.y * 37 + v.x * 11);
-    color.push(shade, shade, shade);
-  }
-  geometry.setAttribute("color", new THREE.Float32BufferAttribute(color, 3));
-  // Icosahedron triangles share no vertices, so computed normals would be flat
-  // facets. The ball's own direction is close enough and smooth.
-  const normal = geometry.attributes.normal;
-  for (let i = 0; i < p.count; i++) {
-    v.fromBufferAttribute(p, i).normalize();
-    normal.setXYZ(i, v.x, v.y, v.z);
-  }
-  return geometry;
 }
 
 function instances(geometry, material, items) {   // items: { p, s, turn, color }
@@ -240,101 +169,6 @@ function instances(geometry, material, items) {   // items: { p, s, turn, color 
   return mesh;
 }
 
-function shadowSpot() {
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 64;
-  const c = canvas.getContext("2d");
-  const g = c.createRadialGradient(32, 32, 4, 32, 32, 32);
-  g.addColorStop(0, "rgba(0,10,0,.62)");
-  g.addColorStop(1, "rgba(0,10,0,0)");
-  c.fillStyle = g;
-  c.fillRect(0, 0, 64, 64);
-  return new THREE.CanvasTexture(canvas);
-}
-
-function trees(rand) {
-  const group = new THREE.Group();
-  const spots = [];
-  const place = (x, z, size) => spots.push({ x, z, size });
-
-  // A wood edge across the runway, a loose row behind the pilot, and clumps
-  // further out. The approach and departure ends stay open.
-  for (let z = -330; z < 190; z += 7) {
-    for (let row = 0; row < 3; row++) {
-      if (rand() < 0.8) place(-165 - row * 13 - rand() * 9 + 12 * Math.sin(z / 47), z + rand() * 6, 0.85 + rand() * 0.6);
-    }
-  }
-  for (let z = -260; z < 130; z += 15) if (rand() < 0.65) place(92 + rand() * 24, z + rand() * 9, 0.7 + rand() * 0.6);
-  for (let i = 0; i < 70; i++) {
-    const a = rand() * 2 * Math.PI;
-    const r = 330 + rand() * 1100;
-    const x = Math.sin(a) * r;
-    const z = -70 - Math.cos(a) * r;
-    if (Math.abs(x) < 70 && r < 650) continue;
-    const count = 4 + Math.floor(rand() * 14);
-    for (let k = 0; k < count; k++) place(x + (rand() - 0.5) * 90, z + (rand() - 0.5) * 32, 0.8 + rand() * 0.8);
-  }
-
-  const trunks = [];
-  const near = [[], []];
-  const far = [];
-  const shadows = [];
-  for (const { x, z, size } of spots) {
-    const height = 9 * size;
-    const distant = Math.hypot(x, z + 70) > 300;
-    const tint = new THREE.Color().setHSL(0.235 + rand() * 0.07, 0.42 + rand() * 0.2, 0.17 + rand() * 0.09);
-    if (!distant) {
-      trunks.push({ p: new THREE.Vector3(x, height * 0.2, z), s: new THREE.Vector3(size, height * 0.4, size) });
-      shadows.push({ p: new THREE.Vector3(x - 1.6 * size, 0.03, z - 1.2 * size), s: new THREE.Vector3(9 * size, 1, 9 * size) });
-    }
-    const clumps = distant ? 2 : 4;
-    for (let i = 0; i < clumps; i++) {
-      const spread = height * 0.17;
-      const r = height * (0.24 + rand() * 0.09) * (distant ? 1.25 : 1);
-      const item = {
-        p: new THREE.Vector3(x + (rand() - 0.5) * 2 * spread, height * (0.45 + 0.34 * i / (clumps - 1)), z + (rand() - 0.5) * 2 * spread),
-        s: new THREE.Vector3(r, r * 0.86, r),
-        turn: rand() * 6.3,
-        color: tint.clone().offsetHSL(0, 0, (rand() - 0.5) * 0.04),
-      };
-      (distant ? far : near[i % 2]).push(item);
-    }
-  }
-  const leaf = new THREE.MeshLambertMaterial({ vertexColors: true });
-  near.forEach((items) => group.add(instances(leaves(rand, 3), leaf, items)));
-  group.add(instances(leaves(rand, 1), leaf, far));
-  group.add(instances(new THREE.CylinderGeometry(0.14, 0.24, 1, 7), new THREE.MeshLambertMaterial({ color: "#4a3a2a" }), trunks));
-  group.add(instances(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({
-    map: shadowSpot(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
-  }), shadows));
-  return group;
-}
-
-function hills() {
-  const around = 220;
-  const rings = 14;
-  const position = [];
-  const index = [];
-  for (let r = 0; r <= rings; r++) {
-    for (let i = 0; i <= around; i++) {
-      const a = i / around * 2 * Math.PI;
-      const radius = 1900 + 260 * r;
-      const rise = Math.sin(Math.PI * Math.min(1, r / rings * 1.15)) ** 1.4;
-      const h = rise * (85 + 60 * Math.sin(3 * a + 1) + 45 * Math.sin(7 * a + r * 0.2) + 22 * Math.sin(17 * a + r * 0.6));
-      position.push(Math.sin(a) * radius, h - 2, Math.cos(a) * radius);
-      if (r < rings && i < around) {
-        const k = r * (around + 1) + i;
-        index.push(k, k + 1, k + around + 1, k + 1, k + around + 2, k + around + 1);
-      }
-    }
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.Float32BufferAttribute(position, 3));
-  geometry.setIndex(index);
-  geometry.computeVertexNormals();
-  return new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color: "#41602f", side: THREE.DoubleSide }));
-}
-
 function box(group, material, [w, h, d], [x, y, z], turn = 0) {
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
   mesh.position.set(x, y, z);
@@ -343,17 +177,41 @@ function box(group, material, [w, h, d], [x, y, z], turn = 0) {
   return mesh;
 }
 
+// Planks, a thatch of straw: lines of slightly different shades along the picture's height.
+function streaks(rand, base, count, spread, gaps = 0) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 256;
+  const c = canvas.getContext("2d");
+  c.fillStyle = base;
+  c.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < count; i++) {
+    c.fillStyle = `rgba(${rand() < 0.5 ? "25,16,8" : "255,238,200"},${rand() * spread})`;
+    c.fillRect(rand() * 256, rand() * 256, 1 + rand() * 2, 20 + rand() * 120);
+  }
+  c.fillStyle = "rgba(15,9,5,.75)";
+  for (let i = 0; i < gaps; i++) c.fillRect(i * 256 / gaps, 0, 2, 256);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.anisotropy = 4;
+  return texture;
+}
+
 // Things of a known size, mostly across the runway where the pilot looks.
 function objects(rand) {
   const group = new THREE.Group();
-  const paint = (color) => new THREE.MeshLambertMaterial({ color });
-  const wood = paint("#8d6e4b");
-  const straw = paint("#c9a850");
+  const paint = (map) => new THREE.MeshLambertMaterial({ map });
+  const wood = paint(streaks(rand, "#7d6a52", 500, 0.22));
+  const planks = paint(streaks(rand, "#74573a", 700, 0.25, 12));
+  const straw = paint(streaks(rand, "#b59a56", 2600, 0.35));
+  const tiles = paint(streaks(rand, "#5e3a30", 500, 0.25, 16));
 
   const posts = [];
-  for (let z = 60; z > -230; z -= 5) posts.push({ p: new THREE.Vector3(-42, 0.55, z), s: new THREE.Vector3(1, 1, 1) });
-  group.add(instances(new THREE.BoxGeometry(0.1, 1.1, 0.1), wood, posts));
-  for (const y of [0.5, 0.95]) box(group, wood, [0.04, 0.08, 290], [-42, y, -85]);
+  for (let z = 60; z > -230; z -= 5) {
+    posts.push({ p: new THREE.Vector3(-42, 0.53 + rand() * 0.05, z), s: new THREE.Vector3(1, 1, 1), turn: rand() * 0.4 });
+  }
+  group.add(instances(new THREE.CylinderGeometry(0.055, 0.065, 1.15, 8), wood, posts));
+  for (const y of [0.5, 0.95]) box(group, wood, [0.04, 0.09, 290], [-42, y, -85]);
 
   const bales = [];
   for (let i = 0; i < 26; i++) {
@@ -362,19 +220,26 @@ function objects(rand) {
       s: new THREE.Vector3(1, 1, 1), turn: rand() * 3,
     });
   }
-  group.add(instances(new THREE.CylinderGeometry(0.65, 0.65, 1.2, 18).rotateZ(Math.PI / 2), straw, bales));
+  group.add(instances(new THREE.CylinderGeometry(0.65, 0.65, 1.2, 28).rotateZ(Math.PI / 2), straw, bales));
 
-  // Club hut, benches and cars behind the pilot (seen from the chase camera).
-  box(group, paint("#a9764a"), [6, 2.6, 10], [44, 1.3, -14]);
-  const roof = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 4.6, 1.7, 4, 1).rotateY(Math.PI / 4), paint("#6b2f28"));
-  roof.scale.z = 1.65;
-  roof.position.set(44, 3.4, -14);
-  group.add(roof);
-  for (const z of [6, 1, -28, -34]) box(group, wood, [0.8, 0.75, 2], [27, 0.38, z]);
-  ["#9f2b2b", "#d8dadc", "#2b4f7d", "#3a3d40"].forEach((color, i) => {
-    box(group, paint(color), [4.3, 0.75, 1.75], [58, 0.75, 18 - i * 3.4]);
-    box(group, paint("#20262b"), [2.2, 0.6, 1.55], [58.2, 1.4, 18 - i * 3.4]);
-  });
+  // Club hut and benches behind the pilot (seen from the chase camera).
+  box(group, planks, [6, 2.6, 10], [44, 1.3, -14]);
+  for (const s of [-1, 1]) {
+    const side = box(group, tiles, [4.1, 0.12, 11], [44 + s * 1.75, 3.35, -14]);
+    side.rotation.z = -s * 0.42;
+  }
+  const gable = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, 9.98, 3, 1).rotateX(Math.PI / 2).rotateZ(Math.PI).scale(1.155, 0.3, 1), planks);
+  gable.position.set(44, 3.0, -14);
+  group.add(gable);
+  const dark = new THREE.MeshLambertMaterial({ color: "#20262b" });
+  box(group, dark, [0.06, 2.0, 0.95], [40.98, 1.0, -11]);
+  for (const z of [-14.5, -17]) box(group, dark, [0.06, 0.9, 1.3], [40.98, 1.55, z]);
+  for (const z of [6, 1, -28, -34]) {               // tables with their benches
+    box(group, wood, [0.8, 0.06, 2], [27, 0.75, z]);
+    for (const x of [-0.75, 0.75]) box(group, wood, [0.28, 0.05, 2], [27 + x, 0.45, z]);
+    for (const e of [-0.7, 0.7]) box(group, wood, [1.6, 0.08, 0.08], [27, 0.40, z + e]);
+    for (const e of [-0.7, 0.7]) box(group, wood, [0.1, 0.75, 0.08], [27, 0.37, z + e]);
+  }
   return group;
 }
 
@@ -423,16 +288,30 @@ class Windsock {
 }
 
 export class Field {
-  constructor(scene, renderer) {
-    const anisotropy = renderer.capabilities.getMaxAnisotropy();
+  static async load(scene, renderer) {
+    const loader = new THREE.TextureLoader();
+    const names = ["sky.jpg", "horizon.jpg", "meadow.jpg", "lawn.jpg", "asphalt.jpg", "trees.webp"];
+    const [sky, horizon, meadow, lawn, asphalt, atlas] = await Promise.all(names.map((name) => loader.loadAsync(`assets/${name}`)));
+    for (const texture of [sky, horizon, meadow, lawn, asphalt, atlas]) texture.colorSpace = THREE.SRGBColorSpace;
+    for (const texture of [meadow, lawn, asphalt]) {
+      texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+      texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    }
+    atlas.anisotropy = 4;
+    return new Field(scene, renderer, { sky, horizon, meadow, lawn, asphalt, atlas });
+  }
+
+  constructor(scene, renderer, textures) {
     this.scene = scene;
     this.rotorDisks = [];
     const rand = random(20261222);
-    scene.fog = new THREE.Fog(HORIZON, 250, 4600);
+    scene.fog = new THREE.Fog(HAZE, 120, 3200);
     this.windsock = new Windsock();
-    this.helipad = helipad(anisotropy);
-    this.sky = sky();
-    scene.add(this.sky, ground(rand, anisotropy), runway(rand, anisotropy), this.helipad, trees(rand), hills(), objects(rand), this.windsock.object);
+    this.helipad = helipad(rand, renderer.capabilities.getMaxAnisotropy());
+    this.backdrop = new Backdrop(textures.sky, textures.horizon);
+    this.ground = ground(textures, this.backdrop);
+    this.grass = new Grass(rand, LAWN, RUNWAY.width / 2);
+    scene.add(this.backdrop.mesh, this.ground, this.helipad, trees(rand, textures.atlas), objects(rand), this.grass.object, this.windsock.object);
 
     this.sun = new THREE.DirectionalLight("#fff1d8", 3.2);
     this.sun.castShadow = true;
@@ -452,13 +331,13 @@ export class Field {
     const daylight = new THREE.HemisphereLight("#cfe4ff", "#66703f", 1.5);       // only for the picture
     scene.add(daylight);
     this.helipad.visible = false;
-    this.sky.material.uniforms.pale.value = 0.5;       // the eye takes daylight for white, a camera does not
+    this.backdrop.gain.value = 1.35;               // the sky is brighter than its photo can show
     const camera = new THREE.PMREMGenerator(renderer);
-    scene.environment = camera.fromScene(scene, 0, 0.1, 9000, { position: new THREE.Vector3(0, 3, 0) }).texture;
+    scene.environment = camera.fromScene(scene, 0, 0.1, 2000, { position: new THREE.Vector3(0, 3, 0) }).texture;
     scene.environmentIntensity = SKYLIGHT;
     camera.dispose();
     this.helipad.visible = true;
-    this.sky.material.uniforms.pale.value = 0;
+    this.backdrop.gain.value = 1;
     scene.remove(daylight);
   }
 
@@ -474,8 +353,12 @@ export class Field {
     this.helipad.scale.setScalar(Math.max(1.6, 3.2 * radius));
   }
 
-  update(state, position, dt) {
-    this.windsock.update(state.wind, performance.now() / 1000, dt);
+  update(state, position, dt, eye) {
+    const time = performance.now() / 1000;
+    this.windsock.update(state.wind, time, dt);
+    this.grass.update(time, [state.wind[1], -state.wind[0]], position, this.radius, state.crash ? 0 : state.thrust);
+    this.backdrop.follow(eye);
+    this.ground.position.set(this.backdrop.centre.x, 0, this.backdrop.centre.z);
     const reach = this.radius * 1.4;       // rotor and tail
     const camera = this.sun.shadow.camera;
     camera.left = camera.bottom = -reach;

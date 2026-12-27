@@ -15,7 +15,7 @@ There are two ways to use it:
 | Folder | |
 |---|---|
 | [`heli/`](heli/README.md) | rigid-body helicopter with rotor flapping, a DC-motor rotor-speed model and the pack; drives from the firmware's servo outputs through inverse swash mixing; scripted flights, stick replay of real logs, and the hover check (`--check`). Python standard library only |
-| [`gui/`](heli/README.md#fly-by-hand) | the flight simulator's page: an RC flying field and the heli in 3D, flown with a radio, a gamepad or the keyboard (`heli/fly.py`). [three.js](https://threejs.org) (MIT) is included; only the Configurator is downloaded, when it is first opened |
+| [`gui/`](heli/README.md#fly-by-hand) | the flight simulator's page: an RC flying field and the heli in 3D, flown with a radio, a gamepad or the keyboard (`heli/fly.py`). [three.js](https://threejs.org) (MIT) and the [pictures of the field](gui/assets/README.md) (CC0) are included; only the Configurator is downloaded, when it is first opened |
 | [`TODO.md`](TODO.md) | where the sim goes next: size presets from one physical model, gyro noise and vibration, a fitting pipeline for more helis, forward flight, autorotation |
 | [`fitting/`](fitting/README.md) | fitting a heli preset from blackbox logs, and validating it by replaying the real flight through the SITL; gyro chip noise (`sensors/`) and per-heli vibration and fits (`helis/`) |
 | [`CONTRIBUTING_LOGS.md`](CONTRIBUTING_LOGS.md) | how to log a flight for the sim: setup, a manoeuvre card, the heli file, checking a log with `fitting/scripts/intake.py` |

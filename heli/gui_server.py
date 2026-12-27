@@ -40,6 +40,8 @@ CONTENT_TYPES = {
     '.js': 'text/javascript; charset=utf-8',
     '.json': 'application/json; charset=utf-8',
     '.svg': 'image/svg+xml',
+    '.jpg': 'image/jpeg',
+    '.webp': 'image/webp',
 }
 
 AXES = ('roll', 'pitch', 'yaw', 'coll')
