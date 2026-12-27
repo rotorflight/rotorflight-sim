@@ -6,6 +6,7 @@
 // side is +X. The model's ground is a flat plane, so everything in reach is flat too.
 import * as THREE from "three";
 import { Backdrop, EDGE, PHOTO_GLSL, SUN } from "./backdrop.js";
+import { Dust } from "./dust.js";
 import { Grass, trees } from "./plants.js";
 
 // Moves a point along the sunlight to the ground (just above it).
@@ -311,7 +312,8 @@ export class Field {
     this.backdrop = new Backdrop(textures.sky, textures.horizon);
     this.ground = ground(textures, this.backdrop);
     this.grass = new Grass(rand, LAWN, RUNWAY.width / 2);
-    scene.add(this.backdrop.mesh, this.ground, this.helipad, trees(rand, textures.atlas), objects(rand), this.grass.object, this.windsock.object);
+    this.dust = new Dust((x, z) => Math.abs(x) < RUNWAY.width / 2 && -z > RUNWAY.from && -z < RUNWAY.to);
+    scene.add(this.backdrop.mesh, this.ground, this.helipad, trees(rand, textures.atlas), objects(rand), this.grass.object, this.dust.object, this.windsock.object);
 
     this.sun = new THREE.DirectionalLight("#fff1d8", 3.2);
     this.sun.castShadow = true;
@@ -356,7 +358,9 @@ export class Field {
   update(state, position, dt, eye) {
     const time = performance.now() / 1000;
     this.windsock.update(state.wind, time, dt);
-    this.grass.update(time, [state.wind[1], -state.wind[0]], position, this.radius, state.crash ? 0 : state.thrust);
+    const wind = [state.wind[1], -state.wind[0]];
+    const wash = this.grass.update(time, wind, position, this.radius, state.crash ? 0 : state.thrust);
+    this.dust.update(state.paused ? 0 : dt, position, this.radius, wash, wind);
     this.backdrop.follow(eye);
     this.ground.position.set(this.backdrop.centre.x, 0, this.backdrop.centre.z);
     const reach = this.radius * 1.4;       // rotor and tail
@@ -366,6 +370,9 @@ export class Field {
     camera.near = 1;
     camera.far = 20 + Math.min(900, (position.y + 5) / SUN.y);
     camera.updateProjectionMatrix();
+    // The sun is a disk of half a degree: the higher the heli, the softer its shadow.
+    const pixel = 2 * reach / this.sun.shadow.mapSize.x;
+    this.sun.shadow.radius = Math.min(14, 1 + 0.0046 * position.y / SUN.y / pixel);
     this.sun.target.position.copy(position);
     this.sun.position.copy(position).addScaledVector(SUN, 10);
     for (const disk of this.rotorDisks) disk.castOn(ALONG_SUN);

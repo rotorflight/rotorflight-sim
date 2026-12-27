@@ -124,6 +124,36 @@ function bindControls(cameras, panels, flown) {
   });
 }
 
+// A graphics card that can't keep up gets fewer pixels to draw, in steps, down to a good half
+// in each direction. If even that doesn't help, the pixels are not what holds it up: back to
+// all of them. (One step may show nothing: a screen only shows full, half, a third of its rate.)
+class Sharpness {
+  constructor() {
+    this.share = 1;
+    this.frames = [];
+    this.first = 0;                   // the typical frame time at full resolution, s
+  }
+
+  // Returns whether the share of the full resolution has changed.
+  frame(dt) {
+    if (this.settled || dt >= 0.1) return false;       // 0.1: the page was in the background
+    this.frames.push(dt);
+    if (this.frames.length < 150) return false;
+    const typical = this.frames.sort((a, b) => a - b)[75];
+    this.frames = [];
+    if (typical < 1 / 48) return false;
+    if (this.share === 1) this.first = typical;
+    if (this.share > 0.6) {
+      this.share *= 0.8;
+      return true;
+    }
+    this.settled = true;
+    if (typical < 0.93 * this.first) return false;
+    this.share = 1;
+    return true;
+  }
+}
+
 async function main() {
   const canvas = document.getElementById("view");
   let renderer;
@@ -136,7 +166,14 @@ async function main() {
 
   const config = await configWhenReady();
   const scene = new THREE.Scene();
-  const field = await Field.load(scene, renderer);
+  let field;
+  try {
+    field = await Field.load(scene, renderer);
+  } catch (error) {
+    console.error(error);
+    hud.fatal("The pictures of the flying field did not load. Restart fly.py, then reload this page.");
+    return;
+  }
   const cameras = new Cameras(canvas);
   const setup = new ControllerSetup(input);
   new RadioLink(input, (text) => hud.toast(text));
@@ -178,8 +215,9 @@ async function main() {
   bindControls(cameras, panels, flown);
   input.onDevice = (pad) => hud.setDevice(pad);
 
+  const sharpness = new Sharpness();
   const resize = () => {
-    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio) * sharpness.share);
     renderer.setSize(window.innerWidth, window.innerHeight, false);
     cameras.resize(window.innerWidth, window.innerHeight);
   };
@@ -197,6 +235,7 @@ async function main() {
     const now = seconds();
     const dt = Math.min(0.1, now - last);
     last = now;
+    if (sharpness.frame(dt)) resize();
     const state = link.buffer.sample(now);
     if (!state) return;
     if (state.heli !== flown.config.heli) {

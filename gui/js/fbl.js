@@ -14,7 +14,7 @@
 // ground, m) to three.js: right = +x, up = +y, forward = -z.
 import * as THREE from "three";
 import { buildBo105 } from "./bo105.js";
-import { RotorDisk } from "./rotor.js";
+import { RotorDisk, hubBlur } from "./rotor.js";
 import { Link, V, blade, box, canvasTexture, cylinder, gear, loft, mergeParts, mesh, plate, ring, tube } from "./shapes.js";
 
 const YELLOW = "#ffd000";
@@ -140,6 +140,38 @@ export class FblHeli {
     this.object.traverse((o) => {
       if (o.isMesh && !(o.material.transparent && !o.material.depthWrite)) o.castShadow = o.receiveShadow = true;
     });
+    this.buildHubBlur();
+  }
+
+  // What turns with the blades and blurs like them. These parts get materials of their own:
+  // the same aluminium stays solid elsewhere.
+  buildHubBlur() {
+    const own = (groups) => {
+      const copies = new Map();
+      const parts = [];
+      for (const group of groups) {
+        group.traverse((o) => {
+          if (!o.isMesh || o.material === this.bladeMaterial || o.material === this.tailBlade) return;
+          if (!copies.has(o.material)) copies.set(o.material, Object.assign(o.material.clone(), { transparent: true }));
+          o.material = copies.get(o.material);
+          parts.push(o);
+        });
+      }
+      return { materials: [...copies.values()], parts };
+    };
+    const [dark, blue] = ["#1b1e23", "#123f8a"];
+    const mr = this.frame.main_rotor;
+    this.hub = own([...this.arms.map(({ arm }) => arm), ...this.drivers.map(({ side }) => side)]);
+    this.hub.blur = hubBlur([[0.013, 0.009, 0.020, dark], [0.033, 0.009, 0.020, dark], [0.037, 0.0115, 0.023, dark], [0.0385, 0.0122, 0.024, blue],
+      [0.0425, 0.0122, 0.024, blue], [0.044, 0.0115, 0.023, dark], [mr.root - 0.013, 0.001, 0.024, dark]], this.blades);
+    this.head.add(this.hub.blur);
+    if (this.shape.tail_motor) return;
+    const t = this.frame.tail_rotor;
+    this.tailHub = own(this.tailGrips.map(({ arm }) => arm));
+    this.tailHub.blur = hubBlur([[0.007, 0.006, 0.012, dark], [0.024, 0.006, 0.012, dark], [t.root + 0.008, 0.006, 0.012, dark]], 2);
+    this.tailHub.blur.rotation.z = Math.PI / 2;
+    this.tailHub.blur.position.x = t.y;
+    this.tail.add(this.tailHub.blur);
   }
 
   part(name) {
@@ -435,7 +467,7 @@ export class FblHeli {
       c.fillStyle = "#2b2d33";
       for (let i = 0; i < 40; i++) c.fillRect(0, h * (0.12 + i * 0.022), w, h * 0.003);
       c.fillStyle = YELLOW;
-      c.fillRect(0, h * 0.78, w, h * 0.03);
+      c.fillRect(0, h * 0.78, w, h * 0.006);
     }, { roughness: 0.3, side: THREE.DoubleSide, transparent: true, forceSinglePass: true });
     this.arms = Array.from({ length: this.blades }, (_, i) => {
       const arm = new THREE.Group();
@@ -748,15 +780,25 @@ export class FblHeli {
     if (this.tubeGear) this.tubeGear.rotation.z = this.motorAngle;
     this.tail.rotation.x = this.tailAngle;
 
-    const fade = (material, blades, opacity) => {
-      material.opacity = opacity;
-      for (const o of blades) {
+    const fade = (materials, parts, opacity) => {
+      for (const material of materials) material.opacity = opacity;
+      for (const o of parts) {
         o.visible = opacity > 0;
         o.castShadow = opacity > 0.5;
       }
     };
-    fade(this.bladeMaterial, this.mainBlades, this.disk.update(rpm, this.angle, coning));
-    fade(this.tailBlade, this.tailBlades, this.tailDisk.update(tailRpm, Math.PI / 2));
+    const fadeHub = (hub, opacity) => {
+      if (!hub) return;
+      fade(hub.materials, hub.parts, opacity);
+      hub.blur.material.opacity = 1 - opacity;
+      hub.blur.visible = opacity < 1 && !crash;
+    };
+    const main = this.disk.update(rpm, this.angle, coning);
+    fade([this.bladeMaterial], this.mainBlades, main);
+    fadeHub(this.hub, main);
+    const back = this.tailDisk.update(tailRpm, Math.PI / 2);
+    fade([this.tailBlade], this.tailBlades, back);
+    fadeHub(this.tailHub, back);
     for (const { grip } of this.arms) grip.visible = !crash;
     if (crash) this.disk.mesh.visible = this.disk.shadow.visible = false;
   }

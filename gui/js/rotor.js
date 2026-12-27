@@ -93,3 +93,19 @@ export class RotorDisk {
     this.shadow.matrixWorldNeedsUpdate = true;
   }
 }
+
+// Grips and yokes at speed: the solid of revolution they sweep, as dense as they cover it.
+// profile: [distance from the shaft, half the height there, width of the part, colour], inside first.
+export function hubBlur(profile, blades) {
+  const ring = [...profile, ...profile.toReversed()];
+  const points = ring.map(([r, h], i) => new THREE.Vector2(r, i < profile.length ? h : -h));
+  const segments = 48;
+  const geometry = new THREE.LatheGeometry(points, segments);
+  const shades = ring.map(([r, , width, color]) => {
+    const dense = 2 * VISIBILITY * blades * width / (TAU * r);      // 2: thicker than a blade
+    return [...new THREE.Color(color), dense / (1 + dense)];
+  });
+  const colors = Array.from({ length: segments + 1 }, () => shades).flat(2);
+  geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 4));
+  return new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, depthWrite: false }));
+}

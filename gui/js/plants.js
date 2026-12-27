@@ -219,10 +219,13 @@ export class Grass {
   }
 
   // wind: m/s along x and z. heli: its position; thrust in g, radius of its rotor.
+  // Returns the strength of the downwash on the ground.
   update(time, [x, z], heli, radius, thrust) {
     this.uniforms.time.value = time % 1000;
     this.uniforms.wind.value.set(x, z);
     const near = Math.exp(-heli.y / (4 * radius));
-    this.uniforms.wash.value.set(heli.x, heli.z, 2.2 * radius + 0.4 * heli.y, 1.1 * Math.min(1.5, Math.abs(thrust)) * near);
+    const wash = 1.1 * Math.min(1.5, Math.abs(thrust)) * near;
+    this.uniforms.wash.value.set(heli.x, heli.z, 2.2 * radius + 0.4 * heli.y, wash);
+    return wash;
   }
 }
