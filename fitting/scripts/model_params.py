@@ -32,7 +32,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'heli'))
-from heli_model import G, MODELS, Stratos200, M7R  # noqa: E402
+from heli_model import Fitted, G, MODELS, Stratos200, M7R, from_params  # noqa: E402
 
 from jackknife import leaves  # noqa: E402
 
@@ -62,7 +62,7 @@ def prior(heli, cells=None):
     name = (heli.get('preset') or '').lower()
     size = heli.get('size_class')
     tail = (heli.get('tail') or {}).get('type')
-    if name in MODELS and name != 'blade360':
+    if name in MODELS and issubclass(MODELS[name], Fitted):      # the others have no numbers to train
         p = copy.deepcopy(MODELS[name].params)
         src = 'preset %s' % name
     else:
@@ -111,13 +111,17 @@ def rpm_scale(p):
 
 
 def hover_collective(p, rpm):
-    """Collective that carries the weight at rpm (thrust law of the model)."""
+    """Collective that carries the weight at rpm (thrust law of the model, with the blades'
+    stall). Where they can't carry it: full collective, which is as near as the model gets."""
     wr = rpm / p['args']['nominal_rpm']
+    n = from_params(p).unstalled(1.0, rpm * 2 * np.pi / 60)
+    if n == float('inf'):
+        return 1.0
     ti = p['attrs'].get('thrust_inflow')
     if ti:
         K, ki = ti
-        return 3.0 / (K * wr * wr) + 1.5 * ki / wr
-    return G / -p['attrs']['Zcol'] / wr ** 2
+        return 3.0 * n / (K * wr * wr) + 1.5 * ki / wr      # the inflow goes with the thrust there is: 1 g
+    return n * G / -p['attrs']['Zcol'] / wr ** 2
 
 
 def rate_gain(p, axis, rpm):
@@ -139,7 +143,6 @@ def flap_at(p, axis, rpm):
 def torque_terms(p):
     """(scale, drag(c) per w^2) of the model's main rotor torque reaction on yaw:
     r' += scale * w^2 * drag(c) (body frame, heli_model.Heli.step)."""
-    from heli_model import from_params
     h = from_params(p)
     if not h.torque_yaw:
         return 0.0, lambda c: np.zeros_like(np.asarray(c, float))

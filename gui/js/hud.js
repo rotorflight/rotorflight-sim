@@ -54,12 +54,12 @@ export class Hud {
     if (state.fc === "boot") return this.setStatus("wait", "The flight controller is starting…");
     if (input.replaced) return this.setStatus("error", "Another window has the sticks. Reload this one to take them back");
     if (!input.socket) return this.setStatus("wait", "Connecting the sticks…");
-    if (input.radioLost) return this.setStatus("error", "Radio lost. Switch it on again, or disconnect the dongle under Controller");
+    if (input.radioSilent) return this.setStatus("error", "Radio lost. Switch it on again, or disconnect the dongle under Controller");
     if (input.busy || input.learning) return this.setStatus("wait", "Setting up the controller: the heli doesn't get your sticks meanwhile");
     if (state.crash) return this.setStatus("error", `Crashed: ${state.crash}`);
     if (state.paused) return this.setStatus("wait", "Paused (P)");
     if (state.rearming && !state.armed && !state.blockers?.length) return this.setStatus("wait", "Arming again…");
-    if (state.disarmFirst && input.switches.arm && !state.rearming) return this.setStatus("wait", "Turn the arm switch off, then on again");
+    if (input.armOffFirst || (state.disarmFirst && input.switches.arm && !state.rearming)) return this.setStatus("wait", "Turn the arm switch off, then on again");
     if (state.armed) {
       const slow = state.speed < 0.95 ? ` – slow motion: this computer only manages ${Math.round(100 * state.speed)} % of real time${this.hint}` : "";
       const motor = [input.onRadio("motor") ? "motor off: start it with your switch" : "motor off: 2 starts it", "throttle hold (autorotation)", "motor on"][input.switches.motor];

@@ -82,8 +82,15 @@ class _Handler(LocalHandler):
                         if not data:
                             break
                         self._ws_send(2, data)
-                    self._ws_send(8, b'')       # rebooted: gone, as a board on USB would be
-                    self.connection.shutdown(socket.SHUT_RD)
+                except OSError:
+                    pass
+                # rebooted, or its connection broke: gone, as a board on USB would be
+                try:
+                    self._ws_send(8, b'')
+                except OSError:
+                    pass
+                try:
+                    self.connection.shutdown(socket.SHUT_RD)       # wakes the reader below
                 except OSError:
                     pass
             threading.Thread(target=from_uart, daemon=True).start()
@@ -142,10 +149,13 @@ class WebConfigurator:
 
     def _latest(self):
         """The version to serve: its service worker names the commit it was built from.
-        Without internet the last one that was."""
+        Without internet the last one whose page is kept."""
         current = os.path.join(self.store, 'current')
         try:
             version = hashlib.sha1(self._fetch('service-worker.js')).hexdigest()[:12]
+            index = os.path.join(self.store, version, 'index.html')
+            if not os.path.isfile(index):
+                self._write(index, self._fetch('index.html'))
         except OSError:
             if not os.path.isfile(current):
                 raise

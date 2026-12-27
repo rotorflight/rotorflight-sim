@@ -14,6 +14,7 @@ const FULL_THROW_US = 512;       // of a radio's channel at 100 %, either side o
 export const STICKS = ["roll", "pitch", "yaw", "coll"];
 export const SWITCHES = ["arm", "motor", "hold", "acro", "rescue", "reset"];
 const SENT = ["arm", "motor", "acro", "rescue", "auto"];
+const MOMENTARY = ["rescue", "reset"];      // on while a gamepad's button is held; the others are toggled
 const UNASSIGNED = { arm: 0, motor: 0, acro: 1, rescue: 0 };   // acro is how helis are flown
 export const NAMES = {
   roll: "Roll", pitch: "Pitch", yaw: "Yaw", coll: "Collective",
@@ -119,18 +120,23 @@ export class Input {
     this.keyMode = load("keyboard-mode") ?? 2;
     this.chosen = load("device");  // id picked in the setup, KEYBOARD, or null: the first one found
     this.device = null;            // id of the controller in use
+    this.hadDevice = false;        // there was one since the page opened
     this.settings = null;          // its bindings, calibration, stick mode and deadband
     this.previous = null;          // its state one tick ago, for the toggles
     this.learning = null;          // { name, rest, taken, done }
     this.busy = false;             // the setup has the sticks: nothing is sent
     this.offFirst = new Set();     // switches that were just assigned: they count once they were off
     this.linkPad = null;           // the channels of a radio link (radio.js), as a controller
+    this.linkStale = false;        // no new ones come: the connection to the simulator broke
     this.radioLost = false;        // its radio is off: nobody is at the sticks
     this.replaced = false;
     this.last = performance.now();
     this.onDevice = () => {};
     this.onReset = () => {};
-    window.addEventListener("blur", () => this.keys.clear());
+    window.addEventListener("blur", () => {      // the keys' release goes to another window
+      this.keys.clear();
+      this.setSwitch("rescue", false);
+    });
     setInterval(() => this.tick(), SEND_MS);
   }
 
@@ -179,6 +185,11 @@ export class Input {
     return Boolean(this.bindings[name]) && this.bindings[name].kind !== "toggle";
   }
 
+  // The radio's arm switch is on and doesn't count yet.
+  get armOffFirst() {
+    return this.onRadio("arm") && this.offFirst.has("arm");
+  }
+
   toggle(name) {
     if (this.onRadio(name)) return false;
     this.switches[name] = this.switches[name] ? 0 : (name === "motor" ? 2 : 1);
@@ -225,8 +236,14 @@ export class Input {
   // Channels in microseconds; null: the link is gone.
   setChannels(channels) {
     if (!channels) return void (this.linkPad = null);
+    this.linkStale = false;
     const axes = channels.map((us) => clamp((us - 1500) / FULL_THROW_US, -1, 1));
     this.linkPad = { id: RADIO_LINK, connected: true, mapping: "", axes, buttons: [] };
+  }
+
+  // The sticks are on a radio link that brings nothing new: what it said last must not fly on.
+  get radioSilent() {
+    return this.radioLost || (this.linkStale && this.device === RADIO_LINK);
   }
 
   pad() {
@@ -240,12 +257,16 @@ export class Input {
     store("device", id);
   }
 
+  // Another controller, or none: nothing stays on behind the pilot's back. The switches of one
+  // that takes over count once they were off.
   useDevice(pad) {
+    this.allOff();
+    this.offFirst = new Set(this.hadDevice ? ["arm", "motor"] : []);
+    this.hadDevice ||= Boolean(pad);
     this.device = pad?.id ?? null;
     this.previous = pad ? snapshot(pad) : null;
     this.learning = null;
     this.settings = pad ? settingsFrom(load(pad.id), pad) : null;
-    if (!pad) this.allOff();      // the radio is gone: nothing stays on behind the pilot's back
     this.onDevice(pad);
   }
 
@@ -302,6 +323,7 @@ export class Input {
       if (found) {
         this.learning = null;
         this.previous = snapshot(pad);
+        if (MOMENTARY.includes(name) && found.kind === "toggle") found.kind = "button";
         if (name !== "acro") this.offFirst.add(name);     // a mode, nothing that starts
         this.bind(name, found);
         done(found);
@@ -354,8 +376,9 @@ export class Input {
     if (pad) this.readPad(pad);
     else Object.assign(this.sticks, this.keySticks);
     // While a control is being set up the sticks move for that and not for the heli. In the
-    // air the simulator then stops the clock, as whenever nobody is at the sticks.
-    if (this.busy || this.learning || this.radioLost) return;
+    // air the simulator then stops the clock, as whenever nobody is at the sticks: behind another
+    // tab or window too, whether the browser slows this timer down there or not.
+    if (document.hidden || this.busy || this.learning || this.radioSilent) return;
     if (this.socket?.readyState === WebSocket.OPEN && this.socket.bufferedAmount < 1024) {
       this.socket.send(JSON.stringify({
         axes: STICKS.map((n) => Number(this.sticks[n].toFixed(4))), sw: SENT.map((n) => this.switches[n]),

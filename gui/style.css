@@ -141,3 +141,6 @@ input[type="range"] { padding: 0; width: 110px; vertical-align: middle; accent-c
 @media (max-width: 720px) {
   #flight dl { grid-template-columns: repeat(3, 84px); }
 }
+@media (max-width: 400px) {
+  #horizon { display: none; }
+}

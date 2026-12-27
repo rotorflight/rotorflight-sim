@@ -321,6 +321,21 @@ def flight(check, elf, instance, heli):
         page.wait(lambda s: not s['disarmFirst'] and s['blockers'] == [], 5)
         page.sw[0] = 1
         check('arms again', page.wait(lambda s: s['armed'], 3) is not None, str(page.state['blockers']))
+
+        page.sw[1] = 2
+        page.wait(lambda s: s['rpm'] > 0.2 * target, 10)
+        page.sending = False                                 # the page is closed on the ground
+        s = page.wait(lambda s: not s['armed'], 2)
+        t = page.state['t']
+        time.sleep(0.5)
+        check('without a pilot on the ground it disarms, and the clock runs on', s is not None and page.state['t'] > t + 0.3)
+        page.sending = True
+        time.sleep(0.5)
+        check('and waits for the arm switch to be off', not page.state['armed'] and page.state['disarmFirst'])
+        page.sw[:2] = 0, 0
+        page.wait(lambda s: not s['disarmFirst'] and s['blockers'] == [], 5)
+        page.sw[0] = 1
+        check('arms once more', page.wait(lambda s: s['armed'], 3) is not None, str(page.state['blockers']))
     finally:
         sim.close()
 
@@ -347,7 +362,7 @@ def server(check, elf, instance, heli):
         check('a foreign host name is refused',
               page.request('GET', '/stream', headers={'Host': 'example.com'})[0] == 403)
         check('unknown commands are refused', page.command('format') == 400
-              and page.command('wind', 'hurricane') == 400 and page.command('heli', '../m7r') == 400 and page.request('POST', '/cmd', '{')[0] == 400
+              and page.command('wind', 'hurricane') == 400 and page.command('heli', '../m7r') == 400 and page.command('defaults') == 400 and page.request('POST', '/cmd', '{')[0] == 400
               and page.request('POST', '/cmd', 'x' * 5000)[0] == 400)
 
         ready = page.wait(lambda s: s['fc'] == 'ok' and s['t'] > 1.0, 45)
@@ -398,9 +413,19 @@ def server(check, elf, instance, heli):
             check('and its settings are still there', f.read() == before)
         os.remove(eeprom)                 # stands for settings that were changed
         resets = page.state['resets']
-        page.command('defaults')
+        page.command('defaults', other)
+        time.sleep(0.5)
+        check('restores no other heli than the one asked about', page.state['resets'] == resets and page.state['fc'] == 'ok')
+        page.command('pause')
+        page.wait(lambda s: s['paused'], 2)
+        page.command('defaults', config['heli'])
         s = page.wait(lambda s: s['resets'] > resets and s['fc'] == 'ok' and s['blockers'] is not None, 30)
-        check('restores the original settings', s is not None and s['why'] == 'defaults' and os.path.exists(eeprom))
+        check('restores the original settings, from a pause too', s is not None and s['why'] == 'defaults' and os.path.exists(eeprom))
+        second = subprocess.run([sys.executable, os.path.join(ROOT, 'heli', 'fly.py'), elf, '--no-browser', '--port', '0', '--fresh', '--heli', heli,
+                                 '--dir', sim.dir.name, '--seconds', '1'], env=dict(os.environ, SITL_INSTANCE=str(instance + 5)),
+                                capture_output=True, text=True, timeout=60)
+        check('a second one does not touch its settings', second.returncode == 2 and '--dir' in second.stderr and os.path.exists(eeprom),
+              second.stderr.strip()[-120:])
         check('fly.py still runs', sim.proc.poll() is None)
     finally:
         sim.close()
@@ -448,7 +473,8 @@ def again(check, elf, instance, heli):
             return print(sim.output())
         time.sleep(0.5)
         check('auto-arm leaves the first arming to the pilot', not page.state['armed'] and page.state['rpm'] == 0)
-        target = json.loads(page.request('GET', '/config')[2])['rpm']
+        config = json.loads(page.request('GET', '/config')[2])
+        target = config['rpm']
         page.sw[0] = 1
         page.wait(lambda s: s['armed'], 3)
         page.sw[1] = 2
@@ -482,10 +508,20 @@ def again(check, elf, instance, heli):
         page.command('reset')
         s = page.wait(lambda s: s['resets'] > before and s['armed'], 4)
         time.sleep(1.0)
-        check('throttle hold: armed, the rotor waits for the motor switch', s is not None and page.state['rpm'] < 0.7 * target,     # the 200s' settings: 25 % throttle
+        check('throttle hold: armed, the rotor waits for the motor switch', s is not None and page.state['rpm'] < 0.2 * target and page.state['thr'] < 0.05,
               '%d rpm' % page.state['rpm'])
         page.sw[1] = 2
         flies('then it turns at once', before)
+
+        page.sw[1] = 1
+        s = page.wait(lambda s: s['thr'] < 0.03, 5)
+        check('throttle hold at full speed: the motor stops, still armed', s is not None and s['armed'], '%.0f %%' % (100 * page.state['thr']))
+        slow = page.wait(lambda s: s['rpm'] < 0.9 * target, 5)
+        page.sw[1] = 2
+        t = time.time()
+        s = slow and page.wait(lambda s: s['rpm'] > 0.97 * target, 30)
+        check('back from it faster than a spool-up', s is not None and time.time() - t < 0.5 * spool_up,
+              '%.1f s, spool-up %.1f s' % (time.time() - t, spool_up))
 
         page.sw[0] = 0
         page.wait(lambda s: not s['armed'], 3)
@@ -497,7 +533,7 @@ def again(check, elf, instance, heli):
         page.wait(lambda s: s['armed'], 3)
         page.sw[1] = 2
         resets = page.state['resets']
-        page.command('defaults')
+        page.command('defaults', config['heli'])
         page.wait(lambda s: s['resets'] > resets and s['fc'] == 'ok' and s['blockers'] is not None, 30)
         time.sleep(2.0)
         check('new settings: the pilot arms', not page.state['armed'] and page.state['disarmFirst'] and page.state['rpm'] == 0)

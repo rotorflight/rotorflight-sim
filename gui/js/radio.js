@@ -69,8 +69,8 @@ class SerialDevice {
   }
 }
 
-class HidDevice {
-  constructor(device) { this.device = device; }
+export class HidDevice {
+  constructor(device) { Object.assign(this, { device, sent: Promise.resolve() }); }
 
   async open(onData, onEnd) {
     this.gone = (event) => { if (event.device === this.device) onEnd(); };
@@ -79,8 +79,13 @@ class HidDevice {
     if (!this.device.opened) await this.device.open();
   }
 
-  async write(bytes) {
-    for (const report of toReports(bytes)) await this.device.sendReport(HID_OUT, report);
+  // One message after the other: they are one stream of bytes, cut into reports.
+  write(bytes) {
+    const done = this.sent.then(async () => {
+      for (const report of toReports(bytes)) await this.device.sendReport(HID_OUT, report);
+    });
+    this.sent = done.catch(() => {});
+    return done;
   }
 
   async close() {
@@ -151,6 +156,7 @@ export class RadioLink {
     socket.onopen = () => this.sendBudget();
     socket.onclose = ({ code }) => {
       if (this.socket !== socket) return;
+      this.input.linkStale = true;           // until channels come again
       if (code === REPLACED) this.close();
       else setTimeout(() => { if (this.device === device) this.openSocket(device); }, 1000);
     };
@@ -188,7 +194,7 @@ export class RadioLink {
     const { device, socket } = this;
     this.device = this.socket = this.status = null;
     this.input.setChannels(null);
-    this.input.radioLost = false;
+    this.input.radioLost = this.input.linkStale = false;
     socket?.close();
     this.show();
     await device?.close().catch(() => {});
