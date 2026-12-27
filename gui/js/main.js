@@ -136,7 +136,7 @@ async function main() {
 
   const config = await configWhenReady();
   const scene = new THREE.Scene();
-  const field = new Field(scene, renderer.capabilities.getMaxAnisotropy());
+  const field = new Field(scene, renderer);
   const cameras = new Cameras(canvas);
   const setup = new ControllerSetup(input);
   new RadioLink(input, (text) => hud.toast(text));
@@ -157,7 +157,7 @@ async function main() {
     flown.heli = new FblHeli(next);
     flown.heli.canopy.visible = flown.canopy;
     scene.add(flown.heli.object);
-    field.setHeli(next.radius);
+    field.setHeli(next.radius, flown.heli.rotorDisks);
     cameras.setHeli(next.pilot, next.radius);
     document.title = `${next.name} – Rotorflight Simulator`;
     hud.describe(next);

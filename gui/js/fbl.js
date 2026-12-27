@@ -14,6 +14,7 @@
 // ground, m) to three.js: right = +x, up = +y, forward = -z.
 import * as THREE from "three";
 import { buildBo105 } from "./bo105.js";
+import { RotorDisk } from "./rotor.js";
 import { Link, V, blade, box, canvasTexture, cylinder, gear, loft, mergeParts, mesh, plate, ring, tube } from "./shapes.js";
 
 const YELLOW = "#ffd000";
@@ -93,24 +94,6 @@ function text(c, string, x, y, size, color, align = "center", weight = "bold") {
   c.fillText(string, x, y);
 }
 
-// The spinning disk as the eye sees it: nearly clear, bright where the blade tips run.
-function disk(radius, tip) {
-  const map = canvasTexture(512, 512, (c) => {
-    const g = c.createRadialGradient(256, 256, 20, 256, 256, 256);
-    g.addColorStop(0, "rgba(20,20,24,.35)");
-    g.addColorStop(0.2, "rgba(25,25,30,.22)");
-    g.addColorStop(0.9, "rgba(30,30,36,.14)");
-    g.addColorStop(0.925, tip);
-    g.addColorStop(0.985, tip);
-    g.addColorStop(1, "rgba(255,255,255,0)");
-    c.fillStyle = g;
-    c.fillRect(0, 0, 512, 512);
-  });
-  return new THREE.Mesh(new THREE.CircleGeometry(radius, 72).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({
-    map, transparent: true, depthWrite: false, side: THREE.DoubleSide, opacity: 0, forceSinglePass: true,
-  }));
-}
-
 export class FblHeli {
   constructor(config) {
     this.config = config;
@@ -123,13 +106,16 @@ export class FblHeli {
     this.body.scale.setScalar(config.scale * this.shape.scale);
     const [cx, cy, cz] = config.cg;              // the flown heli's own, in its own metres
     const lift = this.frame.lift * this.body.scale.y;
-    this.body.position.copy(at(-cx, -cy, config.sink - cz + lift));     // the skids' tubes stay above the ground
+    this.body.position.copy(at(-cx, -cy, lift - cz));
+    const { x, y } = config.airframe.skids;
+    this.skidPoints = x.flatMap((along) => [-y, y].map((right) => at(along - cx, right - cy, -cz)));
     this.m = materials(this.shape.colors[0]);
     this.blades = config.blades;
     this.angle = Math.PI / 2;                    // blades across: how a heli is parked
     this.tailAngle = 0;
     this.motorAngle = 0;
     this.next = new THREE.Quaternion();
+    this.corner = new THREE.Vector3();
 
     this.buildFrame();
     this.buildDrive();
@@ -142,7 +128,15 @@ export class FblHeli {
       this.buildSkids();
       this.buildCanopy();
     }
-    mergeParts(this.body, new Set([this.tubeGear, this.led, this.canopy, this.disk, this.tailDisk]));
+    mergeParts(this.body, new Set([this.tubeGear, this.led, this.canopy, this.disk.mesh, this.tailDisk.mesh]));
+    this.rotorDisks = [this.disk, this.tailDisk];
+    const painted = (material) => {
+      const found = [];
+      this.object.traverse((o) => { if (o.material === material) found.push(o); });
+      return found;
+    };
+    this.mainBlades = painted(this.bladeMaterial);
+    this.tailBlades = painted(this.tailBlade);
     this.object.traverse((o) => {
       if (o.isMesh && !(o.material.transparent && !o.material.depthWrite)) o.castShadow = o.receiveShadow = true;
     });
@@ -478,10 +472,10 @@ export class FblHeli {
       this.head.add(side);
       return { side, upper: new Link(side, 0.0018, m.anodised, m.anodised), lower: new Link(side, 0.0018, m.anodised, m.anodised) };
     });
-    this.disk = disk(mr.radius, "rgba(255,255,255,.5)");
+    this.disk = new RotorDisk({ ...mr, root: mr.root - 0.013 }, this.blades, this.bladeMaterial.map);
     this.diskTilt = new THREE.Group();
     this.diskTilt.position.copy(this.head.position);
-    this.diskTilt.add(this.disk);
+    this.diskTilt.add(this.disk.mesh);
     this.body.add(this.diskTilt);
   }
 
@@ -558,10 +552,7 @@ export class FblHeli {
     this.tail.add(this.slider);
     this.add(cylinder(0.0065, 0.008, "x", 20), m.anodised, null, this.slider);
     this.add(box(0.004, 0.040, 0.006), m.accent, V(-0.002, 0, 0), this.slider);
-    this.tailDisk = disk(t.radius, "rgba(226,49,39,.5)");
-    this.tailDisk.geometry.rotateZ(Math.PI / 2);
-    this.tailDisk.position.x = t.y;
-    this.tail.add(this.tailDisk);
+    this.buildTailDisk(t.root);
 
     // The control rod along the boom and the lever that turns its push into the slider's
     this.lever = new THREE.Group();
@@ -597,7 +588,10 @@ export class FblHeli {
     this.add(cylinder(0.026, 0.020, "x", 36), m.anodised, V(-0.028, 0, 0), this.tail);
     this.add(cylinder(0.0263, 0.004, "x", 36), m.accent, V(-0.028, 0, 0), this.tail);
     this.add(cylinder(0.009, 0.012, "x", 20), m.plastic, V(t.y, 0, 0), this.tail);
-    this.tailBlade = new THREE.MeshStandardMaterial({ color: "#f07f13", roughness: 0.4, side: THREE.DoubleSide, transparent: true, forceSinglePass: true });
+    this.tailBlade = label(8, 8, (c, w, h) => {
+      c.fillStyle = "#f07f13";
+      c.fillRect(0, 0, w, h);
+    }, { roughness: 0.4, side: THREE.DoubleSide, transparent: true, forceSinglePass: true });
     for (const i of [0, 1]) {
       const arm = new THREE.Group();
       arm.position.x = t.y;
@@ -608,10 +602,16 @@ export class FblHeli {
       arm.add(turned);
       this.add(blade(0.004, t.radius, t.chord), this.tailBlade, null, turned);
     }
-    this.tailDisk = disk(t.radius, "rgba(240,127,19,.5)");
-    this.tailDisk.geometry.rotateZ(Math.PI / 2);
-    this.tailDisk.position.x = t.y;
-    this.tail.add(this.tailDisk);
+    this.buildTailDisk(0.004);
+  }
+
+  // Turns with the tail, so its blades always stand where they were built.
+  buildTailDisk(root) {
+    const t = this.frame.tail_rotor;
+    this.tailDisk = new RotorDisk({ ...t, root }, 2, this.tailBlade.map);
+    this.tailDisk.mesh.rotation.z = Math.PI / 2;
+    this.tailDisk.mesh.position.x = t.y;
+    this.tail.add(this.tailDisk.mesh);
   }
 
   buildSkids() {
@@ -725,14 +725,18 @@ export class FblHeli {
     this.object.position.set(right, up, -along);
     FblHeli.orientation(state.qFrom ?? state.q, this.object.quaternion);
     if (state.qFrom) this.object.quaternion.slerp(FblHeli.orientation(state.qTo, this.next), state.mix);
+    // The model's landing gear is a soft spring that a rotor pushing down presses in by
+    // centimetres. The real one hardly gives: the skids stay on the ground.
+    const lowest = Math.min(...this.skidPoints.map((p) => this.corner.copy(p).applyQuaternion(this.object.quaternion).y));
+    this.object.position.y = Math.max(up, -lowest);
     this.turn(state, dt);
     this.controls(state);
     this.led.visible = state.fc === "ok" && (state.armed || performance.now() % 1000 < 500);
   }
 
-  // Past a few hundred rpm the eye sees a disk. What turns is kept below the speed at which
-  // it would seem to stand or run backwards on a 60 Hz screen.
-  turn({ rpm, crash, tail }, dt) {
+  // Past a few hundred rpm the eye sees a disk (rotor.js). What turns is kept below the speed at
+  // which it would seem to stand or run backwards on a 60 Hz screen.
+  turn({ rpm, crash, tail, coning }, dt) {
     const step = (speed, limit) => Math.min(speed, limit) / 60 * TAU * dt;
     const t = this.frame.tail_rotor;
     const tailRpm = this.config.tailMotor ? 9000 * Math.sqrt(Math.max(0, tail)) : rpm * t.ratio;
@@ -744,12 +748,17 @@ export class FblHeli {
     if (this.tubeGear) this.tubeGear.rotation.z = this.motorAngle;
     this.tail.rotation.x = this.tailAngle;
 
-    const blur = (speed) => Math.min(1, Math.max(0, (speed - 150) / 450));
-    this.disk.material.opacity = blur(rpm) * 0.9;
-    this.bladeMaterial.opacity = 1 - 0.72 * blur(rpm);
-    this.tailDisk.material.opacity = blur(tailRpm) * 0.9;
-    this.tailBlade.opacity = 1 - 0.72 * blur(tailRpm);
+    const fade = (material, blades, opacity) => {
+      material.opacity = opacity;
+      for (const o of blades) {
+        o.visible = opacity > 0;
+        o.castShadow = opacity > 0.5;
+      }
+    };
+    fade(this.bladeMaterial, this.mainBlades, this.disk.update(rpm, this.angle, coning));
+    fade(this.tailBlade, this.tailBlades, this.tailDisk.update(tailRpm, Math.PI / 2));
     for (const { grip } of this.arms) grip.visible = !crash;
+    if (crash) this.disk.mesh.visible = this.disk.shadow.visible = false;
   }
 
   // From the mixer's collective, cyclic and yaw to every link.

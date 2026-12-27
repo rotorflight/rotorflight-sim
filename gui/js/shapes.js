@@ -116,8 +116,12 @@ export function blade(root, tip, chord, thickness = 0.12) {
   }
   const length = tip - root;
   const at = [[0, 0.45, 0.10], [0.012, 0.72, 0.04], [0.04, 1, 0], [0.5, 1, 0], [0.955, 1, 0], [0.98, 0.93, 0.03], [0.994, 0.75, 0.12], [1, 0.45, 0.32]];
-  return loft(at.map(([s, size, sweep]) => profile.map(([c, t]) =>
+  const geometry = loft(at.map(([s, size, sweep]) => profile.map(([c, t]) =>
     V((0.25 - sweep - c * size) * chord, t * chord * Math.min(1, size + 0.1), -(root + s * length)))));
+  // The rows crowd at the ends: v by the length, not by the row, or the paint crowds there too.
+  const uv = geometry.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setY(i, at[Math.floor(i / profile.length)][0]);
+  return geometry;
 }
 
 // One mesh per material instead of one per part, for every group on its own: what turns or

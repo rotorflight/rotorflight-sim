@@ -731,7 +731,6 @@ class Hangar:
         return {
             'airframe': shape, 'scale': size / shape['main_rotor']['radius'],
             'cg': list(getattr(heli, 'cg', (0.0, 0.0, heli.cg_height))),
-            'sink': heli.skid_deflection,         # of the model's landing gear under the weight
             'heli': craft.name, 'name': craft.title, 'rpm': craft.rpm, 'radius': size,
             'tailMotor': bool(heli.tail_motor),
             'blades': shape['main_rotor']['blades'], 'gear': heli.gear,

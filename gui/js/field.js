@@ -6,6 +6,13 @@
 import * as THREE from "three";
 
 const SUN = new THREE.Vector3(0.55, 0.72, 0.42).normalize();   // behind the pilot's right shoulder
+// Moves a point along the sunlight to the ground (just above it).
+const ALONG_SUN = new THREE.Matrix4().set(
+  1, -SUN.x / SUN.y, 0, 0,
+  0, 0, 0, 0.004,
+  0, -SUN.z / SUN.y, 1, 0,
+  0, 0, 0, 1);
+const SKYLIGHT = 1.0;                // strength of the light from the surroundings
 const HORIZON = "#c3d9e8";
 const RUNWAY = { width: 11, from: -18, to: 165 };              // metres along the runway
 
@@ -33,12 +40,12 @@ const NOISE_GLSL = `
 function sky() {
   const material = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, depthTest: false,
-    uniforms: { sun: { value: SUN }, horizon: { value: new THREE.Color(HORIZON) } },
+    uniforms: { sun: { value: SUN }, horizon: { value: new THREE.Color(HORIZON) }, pale: { value: 0 } },
     vertexShader: `
       varying vec3 dir;
       void main() { dir = position; gl_Position = projectionMatrix * mat4(mat3(modelViewMatrix)) * vec4(position, 1.0); }`,
     fragmentShader: `
-      uniform vec3 sun, horizon; varying vec3 dir;
+      uniform vec3 sun, horizon; uniform float pale; varying vec3 dir;
       ${NOISE_GLSL}
       void main() {
         vec3 d = normalize(dir);
@@ -50,6 +57,7 @@ function sky() {
         float cover = smoothstep(0.50, 0.80, fbm(p + 3.0));
         float shade = smoothstep(0.35, 0.9, fbm(p + 3.0 + sun.xz * 0.12));
         color = mix(color, mix(vec3(1.0), vec3(0.72, 0.77, 0.84), shade), cover * smoothstep(0.02, 0.25, up) * 0.85);
+        color = mix(color, vec3(dot(color, vec3(0.2126, 0.7152, 0.0722))), pale);
         gl_FragColor = vec4(color, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -415,14 +423,17 @@ class Windsock {
 }
 
 export class Field {
-  constructor(scene, anisotropy) {
+  constructor(scene, renderer) {
+    const anisotropy = renderer.capabilities.getMaxAnisotropy();
+    this.scene = scene;
+    this.rotorDisks = [];
     const rand = random(20261222);
     scene.fog = new THREE.Fog(HORIZON, 250, 4600);
     this.windsock = new Windsock();
     this.helipad = helipad(anisotropy);
-    scene.add(sky(), ground(rand, anisotropy), runway(rand, anisotropy), this.helipad, trees(rand), hills(), objects(rand), this.windsock.object);
+    this.sky = sky();
+    scene.add(this.sky, ground(rand, anisotropy), runway(rand, anisotropy), this.helipad, trees(rand), hills(), objects(rand), this.windsock.object);
 
-    scene.add(new THREE.HemisphereLight("#cfe4ff", "#66703f", 1.5));
     this.sun = new THREE.DirectionalLight("#fff1d8", 3.2);
     this.sun.castShadow = true;
     // The shadow map only covers the aircraft, stretched far along the light:
@@ -430,10 +441,35 @@ export class Field {
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.006;
+    this.sun.position.copy(SUN);
     scene.add(this.sun, this.sun.target);
+    this.surroundings(scene, renderer);
   }
 
-  setHeli(radius) {
+  // The light from everywhere but the sun: a picture of the field all around, taken once,
+  // lights everything and is what carbon, metal and the canopy reflect.
+  surroundings(scene, renderer) {
+    const daylight = new THREE.HemisphereLight("#cfe4ff", "#66703f", 1.5);       // only for the picture
+    scene.add(daylight);
+    this.helipad.visible = false;
+    this.sky.material.uniforms.pale.value = 0.5;       // the eye takes daylight for white, a camera does not
+    const camera = new THREE.PMREMGenerator(renderer);
+    scene.environment = camera.fromScene(scene, 0, 0.1, 9000, { position: new THREE.Vector3(0, 3, 0) }).texture;
+    scene.environmentIntensity = SKYLIGHT;
+    camera.dispose();
+    this.helipad.visible = true;
+    this.sky.material.uniforms.pale.value = 0;
+    scene.remove(daylight);
+  }
+
+  // rotorDisks: rotor.js, whose shadows lie on this field.
+  setHeli(radius, rotorDisks) {
+    for (const { shadow } of this.rotorDisks) {
+      this.scene.remove(shadow);
+      shadow.material.dispose();
+    }
+    this.rotorDisks = rotorDisks;
+    this.scene.add(...rotorDisks.map((d) => d.shadow));
     this.radius = radius;
     this.helipad.scale.setScalar(Math.max(1.6, 3.2 * radius));
   }
@@ -449,5 +485,6 @@ export class Field {
     camera.updateProjectionMatrix();
     this.sun.target.position.copy(position);
     this.sun.position.copy(position).addScaledVector(SUN, 10);
+    for (const disk of this.rotorDisks) disk.castOn(ALONG_SUN);
   }
 }
