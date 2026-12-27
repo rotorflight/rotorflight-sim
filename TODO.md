@@ -21,6 +21,12 @@ tail type. New sizes should come from parameters, not from a fitting campaign.
       stiffness from hub spring plus centrifugal terms, thrust from blade element with
       induced inflow (as `thrust_inflow`), motor from Kv/R, rotor drag from profile and
       induced power
+      -> `heli/physical.py` does it for a servo-tail heli, blade by blade, with any number of
+      blades (`fbl700`, `fbl500`, and the four-blade scale helis `bo105_700`, `bo105_500`).
+      Left: a 200 with a motorized tail, the 500 and the scale helis against logs
+- [ ] The Stratos 200 with and without its Bo 105 fuselage (`stratos200`, `stratos200_sport`):
+      weighed (653 g and 372 g, in `v_hover` and the thrust laws). Left: the bare one's
+      stiffness is taken over from the other, and the Bo 105 on its 3S pack needs a log
 - [ ] The `Stratos200` and `M7R` fits as calibration points: `PhysicalHeli` with their
       geometry must come out near the fitted values. First check: the Stratos' Lb1s 1400 at
       3600 rpm scaled by rpm^2 gives ~350 at 1800 rpm, the M7R fit says 700
@@ -224,6 +230,28 @@ autorotation bailout and the governor's autorotation handling cannot be tested.
 - [x] Vortex ring state: the induced velocity follows Leishman's empirical fit between hover
       and the windmill brake - no power relief from the descent there. Its thrust
       fluctuations and roughness are not modelled
+- [ ] The vortex ring as a trap to train with (evaluated 2026-12-26, not started). Both kinds of
+      model have the average inflow only. Measured at a held sink rate, headspeed and hover
+      collective:
+      - thrust 0.90 g at 0.25 v_h of sink, 0.96 at 0.5, back at 1.0 from 0.75 v_h on: a slow
+        descent speeds up a little and then settles
+      - 25 % more collective gives +0.37 g in hover and still +0.34 to +0.37 g at 0.25-1.25 v_h
+        (`fbl700`, `bo105_700`). Pulling out always works; on a real heli it hardly helps
+      - nothing in the code shakes the heli or softens the cyclic there
+      - in a steep descent (2.5 v_h, `bo105_700`) the thrust swings between 1.4 and 3.1 g at 26 Hz
+        whatever the time step: the inflow follows the thrust at once and the thrust the inflow.
+        Look at this first, it is no modelled roughness
+
+      What it needs: one measure of how deep the rotor is in its ring, 0..1, from sink over v_h
+      (about 0.3 to 1.8, strongest near 1) and fading with forward speed (gone near 1 v_h), with a
+      lag of some rotor turns so that it builds up and lets go late. With it: less thrust per
+      collective, random thrust and roll/pitch moments of a few Hz (seeded, as `turb`), a softer
+      cyclic. The way out is then the real one, forward or sideways, and no longer collective.
+      The place is `Heli.update_inflow`, shared by the fitted and the computed helis; the
+      autorotation (beyond 2 v_h) must stay as it is.
+      Open: how strong. No log shows one. It needs a flight at height with accelerometer and vario
+      logged: vertical descents at 0.5, 1 and 1.5 v_h (2, 3 and 5 m/s for a 700), each once held on
+      collective and once left by flying forward. Until then a switch, off for the tests
 - [x] An autorotation check (`--autorotation land`): cut the throttle at height (governor
       AUTOROTATION), hold the headspeed on the collective, flare, land; and the bailout
       (`--autorotation bailout`, governor BAILOUT)
@@ -329,6 +357,10 @@ The current disturbance is a random moment on the body, with `turb_hz` tuned per
       response within 2 %, mode frequency within 1 %) for the Blade 360, Stratos and M7R;
       repeat for each new size class
 - [ ] Keep `heli/` on the Python standard library; numpy/scipy stay in `fitting/`
+
+- [x] Telemetry on the pilot's radio through a wireless USB dongle: the simulator's side of
+      [`RADIO_LINK.md`](RADIO_LINK.md)
+- [ ] Try it with real hardware, first an ordinary ExpressLRS receiver on a USB-UART adapter
 
 ## 11. Tail wag after an in-flight profile switch
 

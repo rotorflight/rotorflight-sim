@@ -12,6 +12,10 @@
   "motor_poles": 10,
   "v_hover": 3.3,
   "rotor_radius": 0.79,
+  "stall_limit": [
+   6.1,
+   1800.0
+  ],
   "hub_height": 0.4,
   "ctrl_rpm_exp": 0.0,
   "Zcol": -35.921794871794866,
@@ -84,6 +88,7 @@
    "motor_poles": "preset m7r",
    "v_hover": "preset m7r",
    "rotor_radius": "preset m7r",
+   "stall_limit": "preset m7r",
    "hub_height": "preset m7r",
    "ctrl_rpm_exp": "preset m7r",
    "Zcol": "preset m7r",

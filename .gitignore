@@ -6,6 +6,7 @@ __pycache__/
 *.npz
 fitting/data/
 fitting/replay/
+work/
 
 # committed replay cases
 !heli/replays/**/*.csv

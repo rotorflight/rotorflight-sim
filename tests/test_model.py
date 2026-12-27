@@ -12,6 +12,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'heli'))
 from heli_model import G, MODELS, Heli, M7R, Stratos200, euler, induced_velocity, ground_effect  # noqa: E402
+from physical import PhysicalHeli  # noqa: E402
 from sensors import Sensors, available  # noqa: E402
 from wind import Wind  # noqa: E402
 from servos import Servo, Servos, TYPES  # noqa: E402
@@ -57,7 +58,11 @@ class Trim(unittest.TestCase):
                 self.assertLess(abs(h.vel[2]), 0.3, h.vel)
 
     def test_attitude_stays_level_without_input(self):
+        """The fitted models take the pilot's trim out. The physical one needs it, as a real
+        heli does: tests/test_physical.py."""
         for name, cls in MODELS.items():
+            if issubclass(cls, PhysicalHeli):
+                continue
             with self.subTest(model=name):
                 h = airborne(cls())
                 hold_rpm(h, 8000, DT, (0.5, 0, 0, 0, -G / h.Zcol))
@@ -266,6 +271,23 @@ class Inflow(unittest.TestCase):
         self.assertLess(ground_effect(0.5, 0.3), 0.9)
         self.assertGreaterEqual(ground_effect(0.5, 0.01), 0.5)
 
+    def test_ground_effect_fades_with_speed(self):
+        """The wake is carried off behind the rotor: next to nothing is left at three times
+        the induced velocity, on the way there it only gets less."""
+        hover = 1 - ground_effect(0.79, 0.4)
+        left = [(1 - ground_effect(0.79, 0.4, vx, 3.0)) / hover for vx in (0.0, 1.0, 3.0, 9.0)]
+        self.assertEqual(left[0], 1.0)
+        self.assertAlmostEqual(left[2], 0.5)
+        self.assertLess(left[3], 0.11)
+        self.assertEqual(left, sorted(left, reverse=True))
+        self.assertEqual(ground_effect(0.79, 0.4, 5.0, 0.0), 1.0)
+        for cls in (Heli, Stratos200, M7R):
+            with self.subTest(model=cls.__name__):
+                gain = [self.steady(cls(), 1.0, (v, 0.0, 0.0), 0.05) / self.steady(cls(), 1.0, (v, 0.0, 0.0))
+                        for v in (0.0, 10.0)]
+                self.assertGreater(gain[0], 1.05)
+                self.assertLess(gain[1], 1.01)
+
     def steady(self, h, seconds=3.0, vel=(0.0, 0.0, 0.0), alt=100.0, coll=None):
         """Thrust after a few seconds at the nominal rotor speed, with the velocity held."""
         h.reset()
@@ -289,6 +311,28 @@ class Inflow(unittest.TestCase):
                 fwd = self.steady(cls(), vel=(10.0, 0.0, 0.0))
                 self.assertAlmostEqual(hover, 1.0, delta=0.03)
                 self.assertGreater(fwd, 1.15 * hover)
+
+    def test_stall(self):
+        """Full collective at speed: the blades stall, the thrust ends at what they can carry,
+        the same inverted - and the hover and normal flying are on the line as before."""
+        for name in ('blade360', 'm7r', 'stratos200', 'stratos200_sport', *trained_models()):
+            with self.subTest(heli=name):
+                h = load_model(name)
+                top = h.stall_k * h.nominal_w ** 2
+                self.assertGreater(top, 1.5)
+                fast = [self.steady(h, 0.5, (20.0, 0.0, 0.0), coll=c) for c in (0.8, 1.0, -1.0)]
+                self.assertLessEqual(max(map(abs, fast)), 1.005 * top)
+                self.assertGreater(fast[1], 0.8 * top)
+                self.assertGreaterEqual(fast[1], 0.995 * fast[0])
+                self.assertAlmostEqual(fast[2], -fast[1], delta=0.02 * top)
+                self.assertEqual(h.stalled(0.8 * top, h.nominal_w), 0.8 * top)
+                self.assertAlmostEqual(h.stalled(5 * top, 0.9 * h.nominal_w), 0.81 * top, places=3)
+
+    def test_stall_from_the_slope(self):
+        """A heli of unknown blades: its limit follows from its own thrust law."""
+        h = Fitted(nominal_rpm=1800.0)
+        self.assertAlmostEqual(h.stall_k * h.nominal_w ** 2, 0.227 * h.thrust_inflow[0])
+        self.assertIsNone(PhysicalHeli().stall_k)
 
     def test_ground_effect_thrust(self):
         for cls in (Heli, Stratos200, M7R):
@@ -841,6 +885,15 @@ class ModelFiles(unittest.TestCase):
         h.tail_throttle = 0.215
         self.assertAlmostEqual(h.tail_rpm, 14340.0)
         self.assertEqual(M7R().tail_rpm, 0.0)       # servo tail
+
+    def test_stratos_weights(self):
+        """The two 200s push down the air their weights need, and hover where their logs do."""
+        for name, kg, coll in (('stratos200', 0.653, 0.636), ('stratos200_sport', 0.372, 0.425)):
+            with self.subTest(heli=name):
+                h = load_model(name)
+                K, ki = h.thrust_inflow
+                self.assertAlmostEqual(2 * 1.225 * math.pi * h.rotor_radius ** 2 * h.v_hover ** 2 / G, kg, delta=0.005)
+                self.assertAlmostEqual(3.0 / K + 1.5 * ki, coll, delta=0.005)
 
     def test_unknown_name(self):
         with self.assertRaises(ValueError):

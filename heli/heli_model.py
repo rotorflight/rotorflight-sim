@@ -112,13 +112,16 @@ def induced_velocity(vh, vc, vx):
     return vi
 
 
-def ground_effect(radius, height):
+def ground_effect(radius, height, vx=0.0, vi=0.0):
     """Induced velocity factor in ground effect (after Cheeseman & Bennett: the same power
-    gives T/T_inf = 1 / (1 - (R / 4z)^2)): vi_ige / vi = 1 - (R / 4z)^2, at most halved
-    (z: rotor height above the ground)."""
+    gives T/T_inf = 1 / (1 - (R / 4z)^2 / (1 + (vx / vi)^2))): vi_ige / vi = 1 - (R / 4z)^2 /
+    (1 + (vx / vi)^2), at most halved (z: rotor height above the ground). vx: speed through
+    the air in the disk plane, vi: induced velocity away from the ground - flight or wind
+    carries the wake off behind the rotor before the ground can hold it up."""
     height = max(height, 1e-3)
-    k = (radius / (4.0 * height)) ** 2
-    return 1.0 - min(k, 0.5)
+    k = min((radius / (4.0 * height)) ** 2, 0.5)
+    v2 = vx * vx
+    return 1.0 - k * vi * vi / (vi * vi + v2) if v2 > 0.0 else 1.0 - k
 
 
 class Heli:
@@ -146,6 +149,12 @@ class Heli:
     # Blade 360: its hover collective 0.44 (G / -Zcol) with a 65 % inflow share (the Stratos
     # fit has 72 %, blade-element theory ~60 % for these rotors) - so it autorotates
     thrust_inflow = (3.0 / (0.35 * 0.44), 0.65 * 0.44 / 1.5)
+    # blade stall: the highest thrust, as (g, at which rotor rpm); it goes with rpm^2. From
+    # the blades: T = CT/sigma rho A_blades (w R)^2 with CT/sigma = 0.12, where the thrust of
+    # the computed rotors (physical.py) levels off, in hover and up to 0.2 of the tip speed.
+    # None = from the slope of thrust_inflow, for a rotor of unknown blades (too high where
+    # that slope is). Blade 360: 32 mm blades on a 0.81 m rotor, 1.1 kg
+    stall_limit = (2.8, 2100.0)
     # optional fitted rotor law (A, B, k0, k1, n): dw/dt = A u V - B w - w^2 (k0 + k1 |c|^n)
     motor_fit = None
     # ESC response: the motor gets the throttle behind a first-order lag of esc_tau s (0 =
@@ -221,6 +230,12 @@ class Heli:
         self.sign_roll, self.sign_pitch, self.sign_yaw = sign_roll, sign_pitch, sign_yaw
         # collective (model units) at which thrust carries the weight at nominal rpm
         self.coll_hover = G / -self.Zcol
+        self.stall_k = None                        # highest thrust per rotor speed^2, g s^2
+        if self.stall_limit:
+            self.stall_k = self.stall_limit[0] / (self.stall_limit[1] * 2 * math.pi / 60) ** 2
+        elif self.thrust_inflow:
+            # K = sigma a theta_max rho A (w R)^2 / 2W, less the root and tip losses
+            self.stall_k = 0.227 * self.thrust_inflow[0] / self.nominal_w ** 2
         # rotor drag torque per inertia: k_d * w^2 * (c0 + |coll|^1.5); motor torque
         # per inertia: A * u - B * w (DC motor). In hover the motor turns at
         # load_fraction of its no-load speed for the hover throttle; near 1 it would be a
@@ -333,13 +348,23 @@ class Heli:
     def motor_rpm(self):
         return self.rotor_rpm * self.gear
 
+    def stalled(self, n, w=None):
+        """Thrust n (g) of the straight-line law with the blades' stall: the line up to 85 % of
+        the highest thrust at this rotor speed, then a bend to it. More pitch gives no more."""
+        if self.stall_k is None:
+            return n
+        w = self.w if w is None else w
+        top = max(self.stall_k * w * w, 1e-9)
+        x = abs(n) / top
+        return n if x <= 0.85 else math.copysign(top * (0.85 + 0.15 * math.tanh((x - 0.85) / 0.15)), n)
+
     def thrust_g(self, coll, w=None):
         """Blade-element thrust in g at collective coll (thrust_inflow), closed form in sqrt(n)."""
         K, ki = self.thrust_inflow
         wr = (self.w if w is None else w) / self.nominal_w
         A, B = K * wr * wr / 3.0, K * wr * ki / 2.0
         s = (-B + math.sqrt(B * B + 4.0 * A * abs(coll))) / 2.0
-        return math.copysign(s * s, coll)
+        return self.stalled(math.copysign(s * s, coll), w)
 
     def thrust_g_inflow(self, coll, inflow):
         """Blade-element thrust in g at collective coll with the total inflow through the
@@ -349,7 +374,7 @@ class Heli:
         K, ki = self.thrust_inflow
         wr = max(self.w / self.nominal_w, 1e-3)
         lam = ki * inflow / (self.v_hover * wr)
-        return K * wr * wr * (coll / 3.0 - lam / 2.0)
+        return self.stalled(K * wr * wr * (coll / 3.0 - lam / 2.0))
 
     @property
     def altitude(self):
@@ -465,7 +490,7 @@ class Heli:
         vh = self.v_hover * math.sqrt(abs(self.n))
         target = sgn * induced_velocity(vh, vc_up * sgn, vx)
         if self.ground_effect and self.ground:
-            target *= ground_effect(self.rotor_radius, self.height())
+            target *= ground_effect(self.rotor_radius, self.height(), vx, abs(target))
         tau = self.inflow_tau or 0.849 * self.rotor_radius / (4 * self.v_hover)
         a = min(1.0, dt / tau)
         self.vi += (target - self.vi) * a
@@ -622,8 +647,8 @@ class Heli:
         else:
             n = -(self.Zcol * coll * rr) / G
             if self.inflow and self.ground_effect and self.ground:
-                n /= ground_effect(self.rotor_radius, self.height())
-            self.n = n
+                n /= ground_effect(self.rotor_radius, self.height(), math.hypot(u, v), abs(self.vi))
+            self.n = n = self.stalled(n)
             fz = -G * n + self.Zw * w_
 
         # skids on the ground
@@ -694,6 +719,7 @@ class Fitted(Heli):
     Lfa1s = Mfb1s = 0.0
     Lflg = Mflt = 0.0
     Lu = Lv = Mu = Mv = Nv = 0.0
+    stall_limit = None                 # not the Blade 360's: from its own thrust law, if not given
     tail_throttle = 0.0
 
     def __init__(self, rate_gain_roll=5.0, rate_gain_pitch=5.0, Lb1s=700.0, Ma1s=700.0, tf=0.05,
@@ -757,17 +783,28 @@ def subclass(base, name, p, path):
     return type(name, (base,), attrs)
 
 
-def preset(name, cls_name):
+def preset(name, cls_name, base=Fitted):
     path = os.path.join(PRESET_DIR, name + '.json')
-    return subclass(Fitted, cls_name, read_params(path), path)
+    return subclass(base, cls_name, read_params(path), path)
 
 
 # The fitted presets: their numbers and how they were found live in heli/presets/*.json
-Stratos200 = preset('stratos200', 'Stratos200')
+Stratos200 = preset('stratos200', 'Stratos200')              # in its Bo105 fuselage
+Stratos200Sport = preset('stratos200_sport', 'Stratos200Sport')   # without
 M7R = preset('m7r', 'M7R')
 
-MODELS = {'blade360': Heli, 'stratos200': Stratos200, 'm7r': M7R}
-BASES = dict(MODELS, fitted=Fitted)
+# Computed from an airframe's parts instead of fitted. Imported here: physical.py builds on Heli
+from physical import PhysicalHeli  # noqa: E402
+
+BASES = {'physical': PhysicalHeli}
+Fbl700 = preset('fbl700', 'Fbl700', PhysicalHeli)
+Fbl500 = preset('fbl500', 'Fbl500', PhysicalHeli)
+Bo105_700 = preset('bo105_700', 'Bo105_700', PhysicalHeli)
+Bo105_500 = preset('bo105_500', 'Bo105_500', PhysicalHeli)
+
+MODELS = {'blade360': Heli, 'stratos200': Stratos200, 'stratos200_sport': Stratos200Sport, 'm7r': M7R,
+          'fbl700': Fbl700, 'fbl500': Fbl500, 'bo105_700': Bo105_700, 'bo105_500': Bo105_500}
+BASES.update(MODELS, fitted=Fitted)
 
 
 def trained_models():

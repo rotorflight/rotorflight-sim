@@ -8,7 +8,10 @@ library is used.
 | File | |
 |---|---|
 | `heli_model.py` | the model. `Heli`: a Blade 360 (derivatives from ArduPilot's `SIM_Helicopter`, after Walker & Tischler, VFS 2021). `Fitted`: a heli from fitted numbers alone (rate gain, flap stiffness and time constant per axis, rotor and thrust laws, tail), the base of the presets and of trained helis |
-| `presets/` | the fitted presets as parameter files on `Fitted`: `stratos200` (200 size, direct drive, motorized tail, from its blackbox logs) and `m7r` (OMP M7R, 700 class, servo tail, 12S, from one sport flight); their `notes` say how each number was found |
+| `presets/` | the fitted presets as parameter files on `Fitted`: `stratos200` (200 size, direct drive, motorized tail, in a Bo 105 fuselage, from its blackbox logs), `stratos200_sport` (the same heli without the fuselage, from one flight log; not validated by a replay) and `m7r` (OMP M7R, 700 class, servo tail, 12S, from one sport flight); their `notes` say how each number was found |
+| `physical.py` | `PhysicalHeli`: a flybarless heli computed from physical data instead of fitted - parts, blades, hub, drive and pack from `airframes/<name>.json` (`fbl700`: a generic 700, 12S; `fbl500`: a generic 500, 6S; `bo105_700` and `bo105_500`: Bo 105 scale helis with four blades); its docstring lists what is and is not modelled |
+| `fly.py`, `gui_server.py`, `web_configurator.py` | the flight simulator: the SITL and a model in real time, flown by hand from the page in `../gui/`, and the Configurator beside it |
+| `radio_link.py` | telemetry of the simulated heli on the pilot's radio, through a USB dongle ([`RADIO_LINK.md`](../RADIO_LINK.md)) |
 | `heli_bridge.py` | starts the SITL, configures it over the CLI, runs the lockstep loop, flies a scripted flight or replays recorded sticks |
 | `swash.py` | inverse swash mixing: servo pulses back to roll/pitch/collective, from the servo and mixer configuration read over MSP, so the model feels servo travel, speed limits and the cyclic ring |
 | `esc.py` | HobbyWing V4 telemetry from the model on UART3 (`--esc hw4`) |
@@ -29,7 +32,7 @@ python3 heli/heli_bridge.py <rotorflight_SITL.elf> --model stratos200 \
 python3 heli/heli_bridge.py <rotorflight_SITL.elf> --replay-case heli/replays/m7r_cruise --check
 ```
 
-`--model` takes a preset (`blade360`, `stratos200`, `m7r`), a trained heli by name (its
+`--model` takes a preset (`blade360`, `stratos200`, `stratos200_sport`, `m7r`, `fbl700`, `fbl500`, `bo105_700`, `bo105_500`), a trained heli by name (its
 `../fitting/helis/<heli>/model.json`, written by `../fitting/scripts/train.py` - see
 `../fitting/README.md`, Training) or a JSON parameter file that starts from one:
 
@@ -87,7 +90,8 @@ filter and 9.2 / 6.1 / 4.0 without it (CI runs both).
 
 **Inflow and autorotation.** The rotor's induced velocity follows momentum theory -
 climb, vortex ring (Leishman's fit), windmill brake, forward flight (Glauert, so
-translational lift) and ground effect - with the Pitt-Peters time constant. The thrust
+translational lift) and ground effect, which fades as flight or wind carries the wake away -
+with the Pitt-Peters time constant. The thrust
 takes the inflow through the blade-element law (`thrust_inflow`; the Blade 360 gets one
 too, 65 % inflow share of its 0.44 hover collective). In descent the rotor torque takes
 the change of induced power from hover, T (v_c + v_i) - T v_h: a steep descent drives the
@@ -95,6 +99,13 @@ rotor. Not in powered flight: there the rotor law (fitted from real flights for 
 presets) already holds the power, and counting the induced power again loaded the rotor
 twice. Rotor
 size and hover induced velocity (`rotor_radius`, `v_hover`) are typical values per size.
+
+**Blade stall.** The computed helis stall blade element by blade element. The fitted ones have a
+highest thrust (`stall_limit`, g at a rotor speed, growing with rpm^2): the thrust follows its
+straight line up to 85 % of it and then bends to it, so full collective at speed no longer pulls
+more than the blades can carry. It comes from the size of the blades and the weight, at the blade
+loading where the computed rotors level off (CT/sigma 0.12). No log shows a stall; the hardest pull
+of the Stratos 200's, 2.54 g, stays below its 2.75 g. The extra drag of stalled blades is not modelled.
 
 **Wind.** `--wind SPEED,FROM_DEG` blows a steady wind (the heli faces north), `--gust
 SIGMA_W` adds Dryden turbulence (MIL-F-8785C at low altitude: light ~0.5, moderate ~1.5
@@ -194,6 +205,79 @@ on every touchdown without saying so.
 `--replay` takes a recorded flight's sticks (`t,roll,pitch,yaw,coll,thr` in rcCommand
 units) and `--bbl` keeps the SITL's own blackbox, so a replay can be compared with the
 real flight log it came from.
+
+### Fly by hand
+
+```sh
+python3 heli/fly.py <rotorflight_SITL.elf>                    # the FBL 700
+python3 heli/fly.py <rotorflight_SITL.elf> --heli bo105_200 --wind light
+```
+
+opens `http://127.0.0.1:5780/`.
+
+- **Heli** changes between three sizes, each as a sport and as a scale heli. Sport, two blades:
+  the 200 motorized tail (a Stratos 200, fitted from its log), the FBL 500 (computed, on the
+  firmware's default gains) and the FBL 700 (computed, on the M7R's gains). Scale, a Bo 105 each: heavier, slower rotor,
+  four blades; the 200 is the same Stratos 200 in its fuselage (fitted from its logs), the 500 and the
+  700 are computed, on the default gains. `--heli` also takes the other presets,
+  trained helis and parameter files.
+- **Configurator** opens the Rotorflight Configurator in a tab of its own, connected to the
+  flight controller of the heli. The firmware is the real one: what is saved there, with
+  "Save and Reboot" as on the bench, stays with this heli in `work/<heli>/` until **Restore
+  original settings** (or `--fresh`).
+- **Controller** sets up a radio on USB (joystick mode) or a gamepad: step by step (it finds the
+  sticks and switches and calibrates their travel) or every control on its own, with direction,
+  deadband and stick mode 1-4. It is kept in the browser, per device. While it is being set up
+  the heli gets no sticks, and in the air the clock stops.
+- **Telemetry on your radio** (under Controller) connects a wireless simulator dongle, or a receiver
+  on a USB-UART adapter, in Chrome or Edge. The radio gets the heli's telemetry and its Rotorflight
+  scripts reach the simulated flight controller. The firmware restarts once to set this up. The
+  dongle has to support [`RADIO_LINK.md`](../RADIO_LINK.md); an ExpressLRS receiver should do so as
+  it is. No real one was tried yet. Use a model of its own on the radio, and keep real helis without
+  power.
+- **Mode** is acro from the start, on the page, the keyboard and a controller without a switch for
+  it. `4` changes to angle, which levels the heli by itself.
+- **Auto-arm** (`5`, remembered by the browser) is for trying again and again: a second after a
+  crash, or after a reset, the heli stands at the start, arms by itself and has its rotor at full
+  speed, ready to lift off. The spool-up is left out: the simulator keeps the rotor at 98 % of its
+  headspeed until the governor has opened the throttle far enough, 5 to 7 seconds. The first
+  arming is the pilot's, and the arm switch ends it: off, the heli stays off. With a radio its
+  switches stay where they are; in throttle hold the rotor waits for the motor switch. After another heli, restored settings or a
+  reboot of the firmware the pilot arms as usual.
+- The keyboard: `W`/`S` collective, `A`/`D` yaw, arrows cyclic, `1` arm, `2` motor, `3` throttle
+  hold (autorotation), `4` acro/angle, `5` auto-arm, `Space` rescue, `R` reset, `V` view (pilot, chase,
+  inspect: drag and wheel), `K` canopy.
+
+More about them:
+
+- The Configurator is its official web build of the master branch, which goes with the
+  firmware's (`--configurator URL` for another one). `web_configurator.py` fetches it from
+  cfg.rotorflight.org when it is first opened, keeps it in `work/configurator/` for use without
+  internet, and puts the SITL in the place of the browser's serial port. An installed
+  Configurator connects to `tcp://127.0.0.1:5762`, one at a time, if it supports the firmware:
+  2.3 does not support 4.7.
+- `fbl700`, `fbl500`, `bo105_700` and `bo105_500` are physical models. The page draws them from the same airframe files,
+  and their servos, swashplate, links, blades and tail move with the firmware's outputs. The
+  two 200s have airframe files for the drawing only; the other fitted helis are drawn as
+  the one of these that is closest, at their size.
+- The FBL 500 is put together from values typical of its class, on the 700's layout. It has not
+  been checked against logs of a 500.
+- The two 200s have the weights of the real ones: 372 g, and 653 g as a Bo 105 with a 3S 750 mAh
+  pack. That one's logs were flown on 4S; on 3S it has not been checked against a log.
+- The Bo 105 700 and 500 are put together from the published size, weight and headspeed of such
+  models; no log of one was at hand. The fuselage counts as drag, in the downwash too, and has a
+  stabilizer; its own lift and turning moments in fast flight are not modelled.
+- The fitted models are derivatives around the hover: good for tuning close to it, less so
+  for fast forward flight. No model has been checked against logs of 3D flight.
+- The computer has to manage 4000 firmware cycles a second beside the browser. If it cannot
+  (a laptop on battery, a build in the background), the flight runs in slow motion and the
+  page says so; the physics stay the same.
+- **Use [PyPy](https://pypy.org/download.html)**, it is about twice as fast: about 2.1 times
+  real time instead of 1.1 on a 4-core laptop (i7-1165G7) with the page open. Unpack it as
+  `work/pypy` or put `pypy3` on the PATH; `fly.py` starts itself again on it. The physics are
+  the same to the last bit.
+
+`tests/fly_check.py <rotorflight_SITL.elf>` flies it end to end, without a browser.
 
 ### Replay cases
 
