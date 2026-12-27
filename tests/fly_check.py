@@ -6,14 +6,16 @@ browser does: page, state stream, commands, and the sticks over the WebSocket.
     python3 tests/fly_check.py <rotorflight_SITL.elf>
 
 Two simulators run side by side on their own SITL_INSTANCE ports (--instance, default 51
-and the next one), in real time, about a minute, and one more after them:
+and the ones after it), in real time, about a minute, and two more after them:
 
   flight   arm, spool up, lift off, hover, every stick's direction, pause without a pilot,
            a crash, the reset and arming again
   server   what the web server serves and refuses, one pilot at a time, a firmware reboot as
            the Configurator's "Save and Reboot" does it, changing the heli and restoring its
            settings, and the way to the Configurator (a stand-in for its web build)
-  radio    after these two: a radio's dongle (a stand-in for the hardware) gets telemetry as
+  again    after these two: auto-arm flies again by itself after a crash and a reset, and
+           does not where it must not
+  radio    a radio's dongle (a stand-in for the hardware) gets telemetry as
            S.Port sensors and as CRSF, within its budget, and its scripts reach the firmware
 """
 import argparse
@@ -60,7 +62,7 @@ class Page:
         self.port = port
         self.state = None
         self.open = True
-        self.axes, self.sw = [0.0, 0.0, 0.0, -0.3], [0, 0, 0, 0]
+        self.axes, self.sw = [0.0, 0.0, 0.0, -0.3], [0, 0, 0, 0, 0]
         self.sending = True
         self.ws = None
         self.close_code = None
@@ -239,6 +241,22 @@ def configurator(check, page, web):
           and c.request('GET', '/master/assets/a.js')[0] == 200)
 
 
+def hover(page):
+    """Hovers at 6 m on the collective from now on: the pilot's eye and thumb. Until 'on' is False."""
+    hold = {'i': 0.0, 't': None, 'on': True}
+
+    def altitude(s):
+        if not hold['on']:
+            return
+        dt = 0.0 if hold['t'] is None else min(0.1, max(0.0, s['t'] - hold['t']))
+        hold['t'] = s['t']
+        err = max(-1.5, min(1.5, 6.0 - s['height']))
+        hold['i'] = max(0.0, min(0.9, hold['i'] + 0.10 * err * dt))
+        page.axes[3] = max(-0.2, min(0.9, hold['i'] + 0.10 * err - 0.12 * s['vel'][2]))
+    page.pilot = altitude
+    return hold
+
+
 def flight(check, elf, instance, heli):
     sim = Sim(elf, instance, '--heli', heli)
     try:
@@ -257,18 +275,7 @@ def flight(check, elf, instance, heli):
         if not check('the governor reaches %d rpm' % target, s is not None,
                      '%.0f s' % (time.time() - t0) if s else '%d rpm' % page.state['rpm']):
             return
-        # hover at 6 m on the collective: the pilot's eye and thumb
-        hold = {'i': 0.0, 't': None, 'on': True}
-
-        def altitude(s):
-            if not hold['on']:
-                return
-            dt = 0.0 if hold['t'] is None else min(0.1, max(0.0, s['t'] - hold['t']))
-            hold['t'] = s['t']
-            err = max(-1.5, min(1.5, 6.0 - s['height']))
-            hold['i'] = max(0.0, min(0.9, hold['i'] + 0.10 * err * dt))
-            page.axes[3] = max(-0.2, min(0.9, hold['i'] + 0.10 * err - 0.12 * s['vel'][2]))
-        page.pilot = altitude
+        hold = hover(page)
         s = page.wait(lambda s: abs(s['height'] - 6.0) < 0.7 and abs(s['vel'][2]) < 0.3, 25)
         check('lifts off and hovers at 6 m', s is not None, '%.1f m' % page.state['height'])
         check('runs in real time', page.state['speed'] > 0.97, '%.2fx' % page.state['speed'])
@@ -320,9 +327,9 @@ def flight(check, elf, instance, heli):
 
 def server(check, elf, instance, heli):
     check('stick messages are checked and limited',
-          parse_input('{"axes": [2, 0, 0, -5], "sw": [1, 7, 0, 0]}') == ([1.0, 0.0, 0.0, -1.0], [1, 2, 0, 0])
+          parse_input('{"axes": [2, 0, 0, -5], "sw": [1, 7, 0, 0, 3]}') == ([1.0, 0.0, 0.0, -1.0], [1, 2, 0, 0, 1])
           and all(parse_input(m) is None for m in ('', '[]', '{"axes": [0], "sw": []}', '{"axes": 1}',
-                                                   '{"axes": [NaN, 0, 0, 0], "sw": [0, 0, 0, 0]}')))
+                                                   '{"axes": [NaN, 0, 0, 0], "sw": [0, 0, 0, 0, 0]}')))
     web = WebBuild()
     sim = Sim(elf, instance, '--heli', heli, '--configurator', web.url)
     try:
@@ -395,6 +402,105 @@ def server(check, elf, instance, heli):
         s = page.wait(lambda s: s['resets'] > resets and s['fc'] == 'ok' and s['blockers'] is not None, 30)
         check('restores the original settings', s is not None and s['why'] == 'defaults' and os.path.exists(eeprom))
         check('fly.py still runs', sim.proc.poll() is None)
+    finally:
+        sim.close()
+
+
+def again(check, elf, instance, heli):
+    sim = Sim(elf, instance, '--heli', heli)
+    page = sim.page
+    low = [0.0, 0.0, 0.0, -0.3]
+
+    def flies(what, since, timeout=4):
+        """Armed and at its headspeed, and it stays there; the switches were not touched."""
+        s = page.wait(lambda s: s['resets'] > since and s['armed'] and s['rpm'] > 0.97 * target, timeout)
+        t, seen, took = time.time(), [], None
+        while s and time.time() - t < 9.0 and not (took and time.time() - t > took + 1.5):
+            took = took or (not page.state['rearming'] and time.time() - t)
+            seen.append(page.state['rpm'])
+            time.sleep(0.02)
+        return check(what, s is not None and took and min(seen) > 0.93 * target and max(seen) < 1.07 * target and page.state['armed'],
+                     '%d-%d of %d rpm, the motor alone after %.1f s' % (min(seen), max(seen), target, took or -1) if seen else str(page.state))
+
+    def lift_off():
+        """(state in the hover, largest bank and turn on the way there, deg)"""
+        start, most = page.state['att'][2], [0.0, 0.0]
+        hold = hover(page)
+
+        def there(s):
+            turn = math.remainder(s['att'][2] - start, 2 * math.pi)
+            most[:] = max(most[0], *(abs(math.degrees(v)) for v in s['att'][:2])), max(most[1], abs(math.degrees(turn)))
+            return abs(s['height'] - 6.0) < 1.0 and abs(s['vel'][2]) < 0.5
+        s = page.wait(there, 25)
+        hold['on'] = False
+        return s, most
+
+    def crash():
+        page.axes[:] = 0.0, 0.0, 0.0, -0.6
+        s = page.wait(lambda s: s['crash'], 6)
+        page.axes[:] = low
+        return s
+
+    try:
+        page.take_sticks()
+        page.sw[4] = 1
+        if not check('the firmware is ready', page.wait(lambda s: s['fc'] == 'ok' and s['blockers'] == [], 45) is not None):
+            return print(sim.output())
+        time.sleep(0.5)
+        check('auto-arm leaves the first arming to the pilot', not page.state['armed'] and page.state['rpm'] == 0)
+        target = json.loads(page.request('GET', '/config')[2])['rpm']
+        page.sw[0] = 1
+        page.wait(lambda s: s['armed'], 3)
+        page.sw[1] = 2
+        t = time.time()
+        page.wait(lambda s: abs(s['rpm'] - target) < 0.03 * target, 30)
+        spool_up = time.time() - t
+        s, normal = lift_off()
+        check('lifts off', s is not None, 'spool-up %.1f s, bank %.0f, turn %.0f deg' % (spool_up, *normal))
+
+        for n in ('first', 'second'):                        # and again, and again
+            resets = page.state['resets']
+            check('the %s crash' % n, crash() is not None)
+            t = time.time()
+            s = page.wait(lambda s: s['resets'] > resets and s['armed'] and s['rpm'] > 0.97 * target, 6)
+            check('ready to fly within 2 s', s is not None and time.time() - t < 2.0, '%.1f s' % (time.time() - t))
+            if n == 'first':
+                flies('armed, the motor takes the headspeed over', resets)
+                check('stands still on the ground', page.state['height'] < 0.1 and max(map(abs, page.state['att'][:2])) < math.radians(5))
+            early = page.state['rearming']
+            s, most = lift_off()                             # the second time without waiting for the motor
+            check('and lifts off as after a spool-up', s is not None and early == (n == 'second')
+                  and most[0] < normal[0] + 10 and most[1] < normal[1] + 15, 'bank %.0f, turn %.0f deg' % tuple(most))
+
+        resets = page.state['resets']
+        page.axes[:] = low
+        page.command('reset')
+        flies('a reset in the air: flies again too', resets)
+
+        page.sw[1] = 1                                       # throttle hold, as a radio's switch
+        before = page.state['resets']
+        page.command('reset')
+        s = page.wait(lambda s: s['resets'] > before and s['armed'], 4)
+        time.sleep(1.0)
+        check('throttle hold: armed, the rotor waits for the motor switch', s is not None and page.state['rpm'] < 0.7 * target,     # the 200s' settings: 25 % throttle
+              '%d rpm' % page.state['rpm'])
+        page.sw[1] = 2
+        flies('then it turns at once', before)
+
+        page.sw[0] = 0
+        page.wait(lambda s: not s['armed'], 3)
+        page.command('reset')
+        time.sleep(2.0)
+        check('with the arm switch off it stays off', not page.state['armed'] and page.state['rpm'] == 0 and not page.state['rearming'])
+
+        page.sw[:2] = 1, 0
+        page.wait(lambda s: s['armed'], 3)
+        page.sw[1] = 2
+        resets = page.state['resets']
+        page.command('defaults')
+        page.wait(lambda s: s['resets'] > resets and s['fc'] == 'ok' and s['blockers'] is not None, 30)
+        time.sleep(2.0)
+        check('new settings: the pilot arms', not page.state['armed'] and page.state['disarmFirst'] and page.state['rpm'] == 0)
     finally:
         sim.close()
 
@@ -555,10 +661,10 @@ def main():
     ap.add_argument('elf')
     ap.add_argument('--heli', default='fbl700')
     ap.add_argument('--instance', type=int, default=51)
-    ap.add_argument('--only', choices=('flight', 'server', 'radio'))
+    ap.add_argument('--only', choices=('flight', 'server', 'again', 'radio'))
     a = ap.parse_args()
     elf = os.path.abspath(a.elf)
-    jobs = [(n, f) for n, f in (('flight', flight), ('server', server), ('radio', radio)) if a.only in (None, n)]
+    jobs = [(n, f) for n, f in (('flight', flight), ('server', server), ('again', again), ('radio', radio)) if a.only in (None, n)]
     checks = []
 
     def run(name, f, instance):

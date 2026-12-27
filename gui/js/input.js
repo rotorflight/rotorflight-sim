@@ -13,7 +13,8 @@ export const RADIO_LINK = "Radio link";
 const FULL_THROW_US = 512;       // of a radio's channel at 100 %, either side of 1500
 export const STICKS = ["roll", "pitch", "yaw", "coll"];
 export const SWITCHES = ["arm", "motor", "hold", "acro", "rescue", "reset"];
-const SENT = ["arm", "motor", "acro", "rescue"];
+const SENT = ["arm", "motor", "acro", "rescue", "auto"];
+const UNASSIGNED = { arm: 0, motor: 0, acro: 1, rescue: 0 };   // acro is how helis are flown
 export const NAMES = {
   roll: "Roll", pitch: "Pitch", yaw: "Yaw", coll: "Collective",
   arm: "Arm", motor: "Motor", hold: "Throttle hold", acro: "Acro mode", rescue: "Rescue", reset: "Reset",
@@ -112,7 +113,7 @@ const store = (key, value) => {
 export class Input {
   constructor() {
     this.sticks = { roll: 0, pitch: 0, yaw: 0, coll: COLL_REST };
-    this.switches = { arm: 0, motor: 0, acro: 0, rescue: 0 };
+    this.switches = { ...UNASSIGNED, auto: load("auto-arm") ? 1 : 0 };
     this.keys = new Set();
     this.keySticks = { ...this.sticks };
     this.keyMode = load("keyboard-mode") ?? 2;
@@ -194,6 +195,21 @@ export class Input {
     if (!this.bindings[name]) this.switches[name] = on ? 1 : 0;
   }
 
+  // Arms and starts the motor again after a crash or a reset (fly.py does it).
+  toggleAuto() {
+    this.toggle("auto");
+    store("auto-arm", this.switches.auto);
+  }
+
+  // Auto-arm after a crash or a reset: the switches stay on. After a crash the motor comes back
+  // from throttle hold too. A radio's switches are where the pilot has them.
+  flyAgain(crashed) {
+    const { arm, motor } = this.switches;
+    if (!arm) return this.allOff();
+    this.keySticks.coll = COLL_REST;
+    if ((motor || crashed) && !this.onRadio("motor") && !this.onRadio("hold")) this.switches.motor = 2;
+  }
+
   // After a crash or a reset: what a pilot does before walking to the heli.
   allOff() {
     for (const name of ["arm", "motor", "rescue"]) this.switches[name] = 0;
@@ -256,7 +272,7 @@ export class Input {
     const bindings = { ...this.bindings };
     if (binding) bindings[name] = binding;
     else delete bindings[name];
-    if (!binding && name in this.switches) this.switches[name] = 0;
+    if (!binding && name in UNASSIGNED) this.switches[name] = UNASSIGNED[name];
     this.change({ bindings });
   }
 
@@ -286,7 +302,7 @@ export class Input {
       if (found) {
         this.learning = null;
         this.previous = snapshot(pad);
-        this.offFirst.add(name);
+        if (name !== "acro") this.offFirst.add(name);     // a mode, nothing that starts
         this.bind(name, found);
         done(found);
       }

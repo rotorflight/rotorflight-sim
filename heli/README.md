@@ -216,9 +216,9 @@ python3 heli/fly.py <rotorflight_SITL.elf> --heli bo105_200 --wind light
 opens `http://127.0.0.1:5780/`.
 
 - **Heli** changes between three sizes, each as a sport and as a scale heli. Sport, two blades:
-  the Stratos 200 (fitted from its log), the FBL 500 (computed, on the firmware's default gains)
-  and the FBL 700 (computed, on the M7R's gains). Scale, a Bo 105 each: heavier, slower rotor,
-  four blades; the 200 is the Stratos 200 in its fuselage (fitted from its logs), the 500 and the
+  the 200 motorized tail (a Stratos 200, fitted from its log), the FBL 500 (computed, on the
+  firmware's default gains) and the FBL 700 (computed, on the M7R's gains). Scale, a Bo 105 each: heavier, slower rotor,
+  four blades; the 200 is the same Stratos 200 in its fuselage (fitted from its logs), the 500 and the
   700 are computed, on the default gains. `--heli` also takes the other presets,
   trained helis and parameter files.
 - **Configurator** opens the Rotorflight Configurator in a tab of its own, connected to the
@@ -235,8 +235,17 @@ opens `http://127.0.0.1:5780/`.
   dongle has to support [`RADIO_LINK.md`](../RADIO_LINK.md); an ExpressLRS receiver should do so as
   it is. No real one was tried yet. Use a model of its own on the radio, and keep real helis without
   power.
+- **Mode** is acro from the start, on the page, the keyboard and a controller without a switch for
+  it. `4` changes to angle, which levels the heli by itself.
+- **Auto-arm** (`5`, remembered by the browser) is for trying again and again: a second after a
+  crash, or after a reset, the heli stands at the start, arms by itself and has its rotor at full
+  speed, ready to lift off. The spool-up is left out: the simulator keeps the rotor at 98 % of its
+  headspeed until the governor has opened the throttle far enough, 5 to 7 seconds. The first
+  arming is the pilot's, and the arm switch ends it: off, the heli stays off. With a radio its
+  switches stay where they are; in throttle hold the rotor waits for the motor switch. After another heli, restored settings or a
+  reboot of the firmware the pilot arms as usual.
 - The keyboard: `W`/`S` collective, `A`/`D` yaw, arrows cyclic, `1` arm, `2` motor, `3` throttle
-  hold (autorotation), `4` angle/acro, `Space` rescue, `R` reset, `V` view (pilot, chase,
+  hold (autorotation), `4` acro/angle, `5` auto-arm, `Space` rescue, `R` reset, `V` view (pilot, chase,
   inspect: drag and wheel), `K` canopy.
 
 More about them:

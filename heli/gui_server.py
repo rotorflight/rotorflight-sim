@@ -45,11 +45,11 @@ CONTENT_TYPES = {
 }
 
 AXES = ('roll', 'pitch', 'yaw', 'coll')
-SWITCHES = ('arm', 'motor', 'acro', 'rescue')
+SWITCHES = ('arm', 'motor', 'acro', 'rescue', 'auto')
 
 
 def parse_input(message):
-    """{"axes": [roll, pitch, yaw, collective] in -1..1, "sw": [arm, motor, acro, rescue]}
+    """{"axes": [roll, pitch, yaw, collective] in -1..1, "sw": [arm, motor, acro, rescue, auto-arm]}
     -> (axes, switches), or None if it is not that. Motor is 0 off, 1 hold (autorotation),
     2 on; the others 0 or 1."""
     try:

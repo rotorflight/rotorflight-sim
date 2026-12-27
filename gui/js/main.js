@@ -55,6 +55,7 @@ function bindControls(cameras, panels, flown) {
     motor: () => flip("motor"),
     hold: () => { if (!input.hold()) hud.toast("That switch is on your radio"); },
     acro: () => flip("acro"),
+    auto: () => input.toggleAuto(),
     reset: () => tell("reset"),
     pause: () => link.send("pause"),
     camera: () => {
@@ -90,7 +91,7 @@ function bindControls(cameras, panels, flown) {
     },
   };
   const keys = {
-    1: "arm", 2: "motor", 3: "hold", 4: "acro", r: "reset", p: "pause", v: "camera", k: "canopy", z: "zoom",
+    1: "arm", 2: "motor", 3: "hold", 4: "acro", 5: "auto", r: "reset", p: "pause", v: "camera", k: "canopy", z: "zoom",
     m: "sound", f: "fullscreen", c: "radio", h: "hide",
   };
 
@@ -246,7 +247,8 @@ async function main() {
 
     if (resets !== null && state.resets !== resets) {
       cameras.snap = true;
-      input.allOff();
+      if (state.again) input.flyAgain(state.why !== "user");
+      else input.allOff();
       if (state.why === "user") hud.toast("Back at the start");
       if (state.why === "defaults") hud.toast("Original settings restored");
       if (state.why === "reboot") hud.toast("The flight controller rebooted in the air. Back at the start");

@@ -60,7 +60,13 @@ STATUS_EVERY = int(0.1 / DT)
 MAX_LAG = 0.1                 # s behind the wall clock before the flight just runs late
 INPUT_TIMEOUT = 0.5           # s without a stick message: the page is hidden or closed
 CRASH_TIME = 2.0              # s the wreck is shown before it is back at the start
+AUTO_CRASH_TIME = 1.0         # the same with auto-arm: the pilot wants to fly again
+SPIN = 0.98                   # of the headspeed: how fast auto-arm keeps the rotor for the motor
+SPIN_TIME = 15.0              # s that takes at most
+NOT_AGAIN = ('heli', 'defaults', 'reboot')     # resets that auto-arm leaves to the pilot
 HARD_LANDING = 4.0            # m/s into the ground: a crash
+
+REST = ((0.0, 0.0, 0.0), (0.0, 0.0, -9.80665), (1.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0))   # rates, specific force, attitude, velocity
 
 # steady wind (m/s) from FROM_DEG and Dryden vertical gust intensity
 WINDS = {'off': (0.0, 0.0), 'light': (2.5, 0.3), 'moderate': (5.0, 0.7), 'strong': (9.0, 1.2)}
@@ -82,7 +88,7 @@ TWO_BLADES = ['mixer input SC -1167 1167 922'] + [
 # What to fly: model, headspeed, and the tune - a replay case's, or the firmware defaults.
 # The ones with a size are offered in the page, smallest first, the scale helis on their own.
 HELIS = {
-    'stratos200_sport': dict(name='Stratos 200', model='stratos200_sport', rpm=4000, size='200', cli=TWO_BLADES, **STRATOS,
+    'stratos200_sport': dict(name='200 motorized tail', craft_name='200 motor tail', model='stratos200_sport', rpm=4000, size='200', cli=TWO_BLADES, **STRATOS,
                              about='Two blades, motorized tail, 4S, 372 g. From the real one\'s flight log. Quick and light: '
                                    'the hardest of the three to see and to hold in wind.'),
     'fbl500': dict(name='FBL 500', model='fbl500', rpm=2300, size='500',
@@ -97,7 +103,7 @@ HELIS = {
                       # 3/4 of those volts, and needs 4/3 of the throttle for the same rpm and thrust
                       args=dict(pack_cells=3, pack_ah=0.75, pack_r=0.0425, yaw_scale=0.75, tail_rpm_hover=12420.0),
                       cli=['set battery_cell_count = 3,0,0,0,0,0'],
-                      about='A Stratos 200 in its fuselage: four blades, motorized tail, 3S, 653 g. '
+                      about='The 200 motorized tail in a fuselage: four blades, motorized tail, 3S, 653 g. '
                             'From the real one\'s flight logs.'),
     'bo105_500': dict(name='Bo 105 (500)', model='bo105_500', rpm=2000, size='500', kind='scale',
                       about='Four blades, servo tail, 6S, 3 kg on a 0.98 m rotor. Computed from its parts.'),
@@ -119,7 +125,7 @@ def channels(axes, switches):
     """The page's sticks as an RC frame (AETRC123, us). Sticks: + is roll right, nose down
     (stick forward), nose right, collective up."""
     roll, pitch, yaw, coll = (int(round(1500 + 500 * v)) for v in axes)
-    arm, motor, acro, rescue = switches
+    arm, motor, acro, rescue = switches[:4]
     return (roll, pitch, MOTOR_US[motor], yaw, coll,
             2000 if arm else 1000, 1000 if acro else 2000, 2000 if rescue else 1000)
 
@@ -342,10 +348,12 @@ class Simulator:
         self.timeouts = 0
         self.ctrl = (0.0,) * 5           # throttle, roll, pitch, yaw, collective
         self.pulses = (0.0,) * 8         # servo outputs, us
-        self.axes, self.switches = (0.0, 0.0, 0.0, -0.3), (0, 0, 0, 0)
+        self.axes, self.switches = (0.0, 0.0, 0.0, -0.3), (0, 0, 1, 0, 0)
         self.resets, self.reset_why = 0, None
         self.crash = None                # (reason, time)
         self.must_disarm = False         # after a reset, until the arm switch was off
+        self.again = False               # the last reset was one that auto-arm flies on from
+        self.rearm = None                # and how far it is: 'off', 'arm', 'motor', 'spin', None: done
         self.fall_speed = 0.0
         self.replies = MspStream()
         self.status = None               # (armed, blocker names), once the firmware said so
@@ -397,6 +405,8 @@ class Simulator:
         self.ctrl = (0.0,) * 5
         self.crash = None
         self.must_disarm = True
+        self.again = bool(self.switches[4]) and why not in NOT_AGAIN
+        self.rearm = 'off' if self.again and self.switches[0] else None
         self.resets += 1
         self.reset_why = why
 
@@ -410,17 +420,49 @@ class Simulator:
         if not self.heli.on_ground:
             self.reset('reboot')
         self.must_disarm = True
+        self.rearm = None
 
     def set_input(self, axes, switches):
         self.axes, self.switches = axes, switches
         if not switches[0]:
             self.must_disarm = False
+        if not switches[0] or not switches[4]:
+            self.rearm = None            # the arm switch and auto-arm itself both call it off
 
     def rc_frame(self):
-        arm, motor, acro, rescue = self.switches
+        arm, motor, acro, rescue = self.switches[:4]
+        axes = self.axes
         if self.must_disarm or self.crash:
             arm = motor = 0              # as a pilot would: everything off before it is picked up
-        return channels(self.axes, (arm, motor, acro, rescue))
+            axes = (0.0, 0.0, 0.0, axes[3])      # a held stick would wind up the I terms on the ground
+        elif self.rearm == 'arm':
+            motor = 0                    # the firmware does not arm with the throttle open
+        elif self.rearm == 'motor' and motor == 2:
+            self.rearm, self.spin_since = 'spin', self.t
+        elif self.rearm == 'spin' and motor != 2:
+            self.rearm = None
+        return channels(axes, (arm, motor, acro, rescue))
+
+    def spin(self):
+        """Auto-arm saves the pilot the spool-up: the rotor turns from the start and does not slow
+        down below SPIN. Meanwhile the governor opens the throttle as in any spool-up, until the
+        motor drives the rotor past that by itself. From then on it is on its own."""
+        speed = self.craft.rpm * 2 * math.pi / 60
+        if self.heli.w > (SPIN + 0.005) * speed or self.t - self.spin_since > SPIN_TIME:
+            self.rearm = None
+        else:
+            self.heli.w = max(self.heli.w, SPIN * speed)
+
+    def arm_again(self):
+        """Auto-arm, on every status of the firmware: the switches off, on again once nothing
+        blocks arming, then the motor. The pilot's own switches stay where they are."""
+        armed, blockers = self.status
+        if self.rearm == 'off' and not armed and not blockers:
+            self.rearm, self.must_disarm = 'arm', False
+        elif self.rearm == 'arm' and armed:
+            self.rearm = 'motor'
+        elif self.rearm == 'arm' and blockers:
+            self.rearm, self.must_disarm = 'off', True       # refused: the firmware wants the switch off first
 
     def check_crash(self, was_on_ground):
         """The model's skids carry any landing; a real heli's don't. A crash is a rotor
@@ -453,9 +495,15 @@ class Simulator:
         # The firmware works on this state while the model computes the next one, with the
         # outputs of the step before: one gyro cycle (0.25 ms) more delay than heli_bridge's
         # strict alternation, for close to half the time per step.
-        gyro, force = self.sensors.step(DT, heli.rates, heli.specific_force, heli.w)
+        if self.crash:
+            # The firmware sees a heli at rest, not the tumbling wreck: its controller runs disarmed
+            # too, and the I terms from that would still tilt the swashplate at the next take-off.
+            rates, accel, q, vel = REST
+        else:
+            rates, accel, q, vel = heli.rates, heli.specific_force, heli.q, heli.vel
+        gyro, force = self.sensors.step(DT, rates, accel, heli.w)
         self.fdm.sendto(struct.pack(
-            '<28d', self.t, *gyro, *force, *heli.q, *heli.vel, heli.pos[0], heli.pos[1], -heli.altitude,
+            '<28d', self.t, *gyro, *force, *q, *vel, heli.pos[0], heli.pos[1], -heli.altitude,
             heli.motor_rpm * heli.motor_poles / 2, heli.tail_rpm * 6 if heli.tail_motor else 0, 0, 0,
             101325.0 * (1 - 2.25577e-5 * heli.altitude) ** 5.25588, 3.3, 40.0, 8.0, 5.0, heli.vbat, heli.ibat),
             ('127.0.0.1', hb.FDM_PORT))
@@ -483,16 +531,19 @@ class Simulator:
         if self.crash:
             heli.w = 0.0                 # the rotor is gone; what is left falls and slides
             heli.step(DT, 0.0, 0.0, 0.0, 0.0, 0.0)
-            if self.t - self.crash[1] > CRASH_TIME:
+            if self.t - self.crash[1] > (AUTO_CRASH_TIME if self.switches[4] else CRASH_TIME):
                 self.reset(self.crash[0])
             return
         was_on_ground = heli.on_ground
         heli.step(DT, *self.ctrl)
+        if self.rearm == 'spin':
+            self.spin()
         why = self.check_crash(was_on_ground)
         if why == 'The model diverged':
             self.reset(why)
         elif why:
             self.crash = (why, self.t)
+            self.rearm = None
             heli.rates = [0.3 * r for r in heli.rates]
 
     def reply(self, cmd, payload):
@@ -502,6 +553,8 @@ class Simulator:
         flags = struct.unpack_from('<I', payload, 17)[0]
         names = hb.ARMING_FLAG_NAMES
         self.status = (modes & 1, [names[b] if b < len(names) else str(b) for b in range(32) if flags >> b & 1])
+        if self.rearm and not self.crash:
+            self.arm_again()
 
     def state(self, fc, speed, paused):
         """One state for the page. Along the runway, right of it, up (CG height)."""
@@ -526,7 +579,7 @@ class Simulator:
             'volts': round(heli.vbat, 2), 'amps': round(heli.ibat, 1), 'soc': round(soc, 3),
             'fc': fc, 'armed': bool(armed), 'blockers': blockers, 'disarmFirst': self.must_disarm,
             'crash': self.crash[0] if self.crash else None,
-            'resets': self.resets, 'why': self.reset_why,
+            'resets': self.resets, 'why': self.reset_why, 'again': self.again, 'rearming': self.rearm is not None,
             'speed': round(speed, 2), 'paused': paused,
         }
 
@@ -644,7 +697,7 @@ def commands_for(setup, heli, rpm, extra=()):
         cmds += ['set tail_rotor_mode = MOTORIZED']
     cmds += ['feature -RX_SERIAL', 'feature RX_MSP', 'map AETRC123',
              # as the Configurator would leave them: calibrated (the model's sensor has no offset), named
-             'set acc_calibration = 0,0,0,1', 'set name = %s' % setup['name'],
+             'set acc_calibration = 0,0,0,1', 'set name = %s' % setup.get('craft_name', setup['name'])[:16],     # the firmware's limit
              'aux 0 0 0 1700 2100 0 0', 'aux 1 1 1 1700 2100 0 0', 'aux 2 53 2 1700 2100 0 0']
     # rescue collectives in proportion to the hover collective, as heli_bridge --rescue
     hover = round(1000 * heli.coll_hover)

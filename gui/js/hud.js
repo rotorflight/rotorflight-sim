@@ -58,7 +58,8 @@ export class Hud {
     if (input.busy || input.learning) return this.setStatus("wait", "Setting up the controller: the heli doesn't get your sticks meanwhile");
     if (state.crash) return this.setStatus("error", `Crashed: ${state.crash}`);
     if (state.paused) return this.setStatus("wait", "Paused (P)");
-    if (state.disarmFirst && input.switches.arm) return this.setStatus("wait", "Turn the arm switch off, then on again");
+    if (state.rearming && !state.armed && !state.blockers?.length) return this.setStatus("wait", "Arming again…");
+    if (state.disarmFirst && input.switches.arm && !state.rearming) return this.setStatus("wait", "Turn the arm switch off, then on again");
     if (state.armed) {
       const slow = state.speed < 0.95 ? ` – slow motion: this computer only manages ${Math.round(100 * state.speed)} % of real time${this.hint}` : "";
       const motor = [input.onRadio("motor") ? "motor off: start it with your switch" : "motor off: 2 starts it", "throttle hold (autorotation)", "motor on"][input.switches.motor];
@@ -117,12 +118,13 @@ export class Hud {
     v.current.textContent = state.amps.toFixed(0);
     v.wind.textContent = Math.hypot(...state.wind).toFixed(1);
     for (const { level, button } of this.wind) button.setAttribute("aria-pressed", String(level === state.windLevel));
-    const { arm, motor, acro, rescue } = input.switches;
+    const { arm, motor, acro, rescue, auto } = input.switches;
     this.setButton("arm", { pressed: Boolean(arm) });
     this.setButton("motor", { pressed: motor === 2 });
     this.setButton("hold", { pressed: motor === 1 });
     this.setButton("acro", { pressed: Boolean(acro), label: acro ? "Mode: acro" : "Mode: angle" });
     this.setButton("rescue", { pressed: Boolean(rescue) });
+    this.setButton("auto", { pressed: Boolean(auto) });
   }
 
   drawSticks(sticks, [leftX, leftY, rightX, rightY]) {

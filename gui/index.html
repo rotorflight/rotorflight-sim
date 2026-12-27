@@ -60,7 +60,8 @@
         <button id="arm" aria-pressed="false">Arm <kbd>1</kbd></button>
         <button id="motor" aria-pressed="false">Motor <kbd>2</kbd></button>
         <button id="hold" aria-pressed="false" title="Throttle hold: the motor idles, the heli autorotates">Hold <kbd>3</kbd></button>
-        <button id="acro" aria-pressed="false" title="Angle levels itself, acro is the rate mode helis are flown in">Mode: angle <kbd>4</kbd></button>
+        <button id="acro" aria-pressed="true" title="Acro is the rate mode helis are flown in, angle levels itself">Mode: acro <kbd>4</kbd></button>
+        <button id="auto" aria-pressed="false" title="After a crash or a reset: arms again by itself, with the rotor at full speed. Turn the arm switch off to stop">Auto-arm <kbd>5</kbd></button>
         <button id="rescue" aria-pressed="false" title="Rescue while held">Rescue <kbd>Space</kbd></button>
       </div>
       <p id="keys">Collective <kbd>W</kbd><kbd>S</kbd> &nbsp; Yaw <kbd>A</kbd><kbd>D</kbd> &nbsp; Cyclic <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd></p>
@@ -128,7 +129,7 @@
       <label id="radio-budget-row" title="What the radio link carries. ExpressLRS at 250 Hz and a ratio of 1:8: about 146">Telemetry <input id="radio-budget" type="number" min="10" max="5000" value="100"> bytes/s</label>
     </div>
     <p class="hint">Use a model of its own on the radio, and keep real helis without power: they follow the same radio.</p>
-    <p id="keyboard-help" class="hint">Keyboard: collective <kbd>W</kbd><kbd>S</kbd>, yaw <kbd>A</kbd><kbd>D</kbd>, cyclic with the arrows, switches <kbd>1</kbd>–<kbd>4</kbd>, rescue <kbd>Space</kbd>.</p>
+    <p id="keyboard-help" class="hint">Keyboard: collective <kbd>W</kbd><kbd>S</kbd>, yaw <kbd>A</kbd><kbd>D</kbd>, cyclic with the arrows, switches <kbd>1</kbd>–<kbd>5</kbd>, rescue <kbd>Space</kbd>.</p>
   </section>
 
   <div id="fatal" hidden></div>
