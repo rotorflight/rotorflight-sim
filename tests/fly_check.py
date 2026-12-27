@@ -416,9 +416,11 @@ def server(check, elf, instance, heli):
         page.command('defaults', other)
         time.sleep(0.5)
         check('restores no other heli than the one asked about', page.state['resets'] == resets and page.state['fc'] == 'ok')
+        page.command('pause')
+        page.wait(lambda s: s['paused'], 2)
         page.command('defaults', config['heli'])
         s = page.wait(lambda s: s['resets'] > resets and s['fc'] == 'ok' and s['blockers'] is not None, 30)
-        check('restores the original settings', s is not None and s['why'] == 'defaults' and os.path.exists(eeprom))
+        check('restores the original settings, from a pause too', s is not None and s['why'] == 'defaults' and os.path.exists(eeprom))
         second = subprocess.run([sys.executable, os.path.join(ROOT, 'heli', 'fly.py'), elf, '--no-browser', '--port', '0', '--fresh', '--heli', heli,
                                  '--dir', sim.dir.name, '--seconds', '1'], env=dict(os.environ, SITL_INSTANCE=str(instance + 5)),
                                 capture_output=True, text=True, timeout=60)
@@ -471,7 +473,8 @@ def again(check, elf, instance, heli):
             return print(sim.output())
         time.sleep(0.5)
         check('auto-arm leaves the first arming to the pilot', not page.state['armed'] and page.state['rpm'] == 0)
-        target = json.loads(page.request('GET', '/config')[2])['rpm']
+        config = json.loads(page.request('GET', '/config')[2])
+        target = config['rpm']
         page.sw[0] = 1
         page.wait(lambda s: s['armed'], 3)
         page.sw[1] = 2
@@ -513,9 +516,10 @@ def again(check, elf, instance, heli):
         page.sw[1] = 1
         s = page.wait(lambda s: s['thr'] < 0.03, 5)
         check('throttle hold at full speed: the motor stops, still armed', s is not None and s['armed'], '%.0f %%' % (100 * page.state['thr']))
+        slow = page.wait(lambda s: s['rpm'] < 0.9 * target, 5)
         page.sw[1] = 2
         t = time.time()
-        s = page.wait(lambda s: s['rpm'] > 0.97 * target, 30)
+        s = slow and page.wait(lambda s: s['rpm'] > 0.97 * target, 30)
         check('back from it faster than a spool-up', s is not None and time.time() - t < 0.5 * spool_up,
               '%.1f s, spool-up %.1f s' % (time.time() - t, spool_up))
 
@@ -529,7 +533,7 @@ def again(check, elf, instance, heli):
         page.wait(lambda s: s['armed'], 3)
         page.sw[1] = 2
         resets = page.state['resets']
-        page.command('defaults', heli)
+        page.command('defaults', config['heli'])
         page.wait(lambda s: s['resets'] > resets and s['fc'] == 'ok' and s['blockers'] is not None, 30)
         time.sleep(2.0)
         check('new settings: the pilot arms', not page.state['armed'] and page.state['disarmFirst'] and page.state['rpm'] == 0)

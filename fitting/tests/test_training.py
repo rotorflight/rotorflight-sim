@@ -94,8 +94,8 @@ class Training(unittest.TestCase):
         p, _ = mp.prior({'size_class': 200, 'tail': {'type': 'motor'}})
         h = from_params(p)
         for rpm in (2900, 3000, 3600):
-            c = mp.hover_collective(p, rpm)
-            self.assertAlmostEqual(h.thrust_g(c, rpm * 2 * np.pi / 60), 1.0, places=6)
+            c, h.w = mp.hover_collective(p, rpm), rpm * 2 * np.pi / 60
+            self.assertAlmostEqual(h.thrust_g_inflow(c, h.v_hover), 1.0, places=6)
         self.assertEqual(mp.hover_collective(p, 2700), 1.0)       # below 1 g at any collective
 
     def test_prior_of_every_preset(self):

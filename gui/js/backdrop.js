@@ -60,8 +60,8 @@ export class Backdrop {
     const x = eye.x - EYE.x;
     const z = eye.z - EYE.z;
     const along = Math.max(0, 1 - STAY / Math.max(1, Math.hypot(x, z)));
-    const up = Math.max(0, eye.y - EYE.y - STAY);
-    this.centre.set(EYE.x + x * along, EYE.y + up, EYE.z + z * along);
+    this.centre.set(EYE.x + x * along, EYE.y, EYE.z + z * along);
     this.mesh.position.copy(this.centre);
+    this.mesh.scale.setScalar(Math.max(1, eye.y / (0.8 * EDGE)));     // a high camera stays inside
   }
 }

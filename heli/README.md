@@ -230,7 +230,7 @@ opens `http://127.0.0.1:5780/`.
   sticks and switches and calibrates their travel) or every control on its own, with direction,
   deadband and stick mode 1-4. It is kept in the browser, per device. While it is being set up
   the heli gets no sticks: in the air the clock stops, on the ground it disarms. The same when the
-  page is closed or hidden.
+  page is closed, or hidden behind another tab or window.
 - **Telemetry on your radio** (under Controller) connects a wireless simulator dongle, or a receiver
   on a USB-UART adapter, in Chrome or Edge. The radio gets the heli's telemetry and its Rotorflight
   scripts reach the simulated flight controller. The firmware restarts once to set this up. The

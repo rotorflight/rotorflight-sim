@@ -80,7 +80,9 @@ function bindControls(cameras, panels, flown) {
       const button = document.getElementById("defaults");
       if (button.dataset.sure) {
         askAgain(button);
-        if (await tell("defaults", flown.config.heli)) panels.toggle("bench");
+        flown.restore = flown.config.heli;
+        if (await tell("defaults", flown.restore)) panels.toggle("bench");
+        else flown.restore = null;
         return;
       }
       button.dataset.sure = "yes";
@@ -183,7 +185,7 @@ async function main() {
     bench: { panel: "bench-panel", onClose: () => askAgain(document.getElementById("defaults")) },
     radio: { panel: "controller", onClose: () => setup.closed() },
   });
-  const flown = { config: null, heli: null, canopy: true, loading: null };
+  const flown = { config: null, heli: null, canopy: true, loading: null, restore: null };
 
   // The heli that the simulator flies: at the start, and whenever it changes to another one.
   const show = (next) => {
@@ -241,6 +243,8 @@ async function main() {
     const state = link.buffer.sample(now);
     if (!state) return;
     if (state.heli !== flown.config.heli) {
+      if (flown.restore) hud.toast("The heli was changed meanwhile: no settings were restored");
+      flown.restore = null;
       flown.loading ??= change();
       return;
     }
@@ -252,6 +256,7 @@ async function main() {
       else input.allOff();
       if (state.why === "user") hud.toast("Back at the start");
       restoring = state.why === "defaults";
+      if (restoring) flown.restore = null;
       if (state.why === "reboot") hud.toast("The flight controller rebooted in the air. Back at the start");
     }
     resets = state.resets;

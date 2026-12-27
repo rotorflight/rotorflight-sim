@@ -120,7 +120,7 @@ def hover_collective(p, rpm):
     ti = p['attrs'].get('thrust_inflow')
     if ti:
         K, ki = ti
-        return 3.0 * n / (K * wr * wr) + 1.5 * ki * n ** 0.5 / wr
+        return 3.0 * n / (K * wr * wr) + 1.5 * ki / wr      # the inflow goes with the thrust there is: 1 g
     return n * G / -p['attrs']['Zcol'] / wr ** 2
 
 

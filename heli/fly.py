@@ -669,6 +669,7 @@ def fly(sim, gui, hangar, seconds=None):
                 sim.fw.forget()
                 sim.rebooted()
                 sim.reset('defaults')
+                paused_by_user = False
                 sim.fw.boot()
         fw = sim.fw
         want = sim.link.rate() if fw.ready else None

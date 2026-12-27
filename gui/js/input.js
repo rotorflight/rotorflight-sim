@@ -376,8 +376,9 @@ export class Input {
     if (pad) this.readPad(pad);
     else Object.assign(this.sticks, this.keySticks);
     // While a control is being set up the sticks move for that and not for the heli. In the
-    // air the simulator then stops the clock, as whenever nobody is at the sticks.
-    if (this.busy || this.learning || this.radioSilent) return;
+    // air the simulator then stops the clock, as whenever nobody is at the sticks: behind another
+    // tab or window too, whether the browser slows this timer down there or not.
+    if (document.hidden || this.busy || this.learning || this.radioSilent) return;
     if (this.socket?.readyState === WebSocket.OPEN && this.socket.bufferedAmount < 1024) {
       this.socket.send(JSON.stringify({
         axes: STICKS.map((n) => Number(this.sticks[n].toFixed(4))), sw: SENT.map((n) => this.switches[n]),

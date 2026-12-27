@@ -407,12 +407,13 @@ class Dongle:
     @property
     def rate(self):
         """Bytes/s to ask of the firmware; None while that is not clear."""
-        now = self.clock()
+        # taken first: if the LINK_INFO expires right after it, the check below still sees that
+        rate, now = SPORT_RATE if self.sport else self.budget, self.clock()
         if not self.linked or now - self.linked_since < SETTLED:
             return None
         if self.info and 0 <= now - self.info_at - INFO_FOR < SETTLED:
             return None                                    # its LINK_INFO is late; after that, an ordinary receiver
-        return SPORT_RATE if self.sport else self.budget
+        return rate
 
     def status(self):
         info = self.known
