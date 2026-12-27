@@ -358,6 +358,18 @@ class Heli:
         x = abs(n) / top
         return n if x <= 0.85 else math.copysign(top * (0.85 + 0.15 * math.tanh((x - 0.85) / 0.15)), n)
 
+    def unstalled(self, n, w=None):
+        """The straight-line law's thrust that stalled() turns into n (g); infinite if the blades
+        can't carry that much at this rotor speed."""
+        if self.stall_k is None:
+            return n
+        w = self.w if w is None else w
+        top = max(self.stall_k * w * w, 1e-9)
+        x = abs(n) / top
+        if x <= 0.85:
+            return n
+        return math.copysign(top * (0.85 + 0.15 * math.atanh((x - 0.85) / 0.15)) if x < 1.0 else math.inf, n)
+
     def thrust_g(self, coll, w=None):
         """Blade-element thrust in g at collective coll (thrust_inflow), closed form in sqrt(n)."""
         K, ki = self.thrust_inflow

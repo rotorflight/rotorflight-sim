@@ -106,6 +106,18 @@ class DongleState(unittest.TestCase):
         self.assertFalse(d.linked)
         self.assertIsNone(d.rate)                    # silent, not suddenly an ordinary receiver
 
+    def test_link_info_ends_while_the_sticks_go_on(self):
+        clock = Clock()
+        d = linked(clock, rl.FORMAT_SPORT)
+        rates = []
+        for _ in range(100):                         # 10 s
+            clock.t += 0.1
+            d.receive(rl.rc_frame([1500] * 16))
+            rates.append(d.rate)
+        self.assertEqual(rates[20], rl.SPORT_RATE)
+        self.assertEqual(rates[35], None)            # late, or gone?
+        self.assertEqual((rates[-1], d.sport), (rl.DEFAULT_BUDGET, False))
+
     def test_requests(self):
         d = linked(Clock())
         ping, private = rl.frame(rl.DEVICE_PING, b'\0\xea'), rl.info_frame(7, 100)
@@ -225,6 +237,21 @@ class Link(unittest.TestCase):
         for nonsense in ('', '[]', '{"budget": "x"}', '{"budget": -1}'):
             link.receive(out, nonsense)
         self.assertEqual(dongle.budget, 200)
+
+    def test_requests_stay_with_their_firmware(self):
+        """What a script sent to one heli must not change the settings of the next."""
+        link, first, second = rl.RadioLink(), Uart(), Uart()
+        _, out = link.attach()
+        ping = rl.frame(rl.DEVICE_PING, b'\0\xea')
+        link.exchange(first, [1500] * 8, 0.01, False)
+        link.receive(out, ping)
+        link.firmware_gone()
+        link.receive(out, ping)                      # while the next one boots
+        link.exchange(second, [1500] * 8, 0.01, False)
+        self.assertEqual([f[2] for f in rl.Splitter().feed(second.got)], [rl.RC_CHANNELS])
+        link.receive(out, ping)
+        link.exchange(second, [1500] * 8, 0.01, False)
+        self.assertEqual([f[2] for f in rl.Splitter().feed(second.got)], [rl.RC_CHANNELS] * 2 + [rl.DEVICE_PING])
 
     def test_newest_page(self):
         link = rl.RadioLink()

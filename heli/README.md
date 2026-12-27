@@ -224,11 +224,13 @@ opens `http://127.0.0.1:5780/`.
 - **Configurator** opens the Rotorflight Configurator in a tab of its own, connected to the
   flight controller of the heli. The firmware is the real one: what is saved there, with
   "Save and Reboot" as on the bench, stays with this heli in `work/<heli>/` until **Restore
-  original settings** (or `--fresh`).
+  original settings** (or `--fresh`). One simulator uses `work/` at a time; a second one needs its
+  own `--dir`.
 - **Controller** sets up a radio on USB (joystick mode) or a gamepad: step by step (it finds the
   sticks and switches and calibrates their travel) or every control on its own, with direction,
   deadband and stick mode 1-4. It is kept in the browser, per device. While it is being set up
-  the heli gets no sticks, and in the air the clock stops.
+  the heli gets no sticks: in the air the clock stops, on the ground it disarms. The same when the
+  page is closed or hidden.
 - **Telemetry on your radio** (under Controller) connects a wireless simulator dongle, or a receiver
   on a USB-UART adapter, in Chrome or Edge. The radio gets the heli's telemetry and its Rotorflight
   scripts reach the simulated flight controller. The firmware restarts once to set this up. The

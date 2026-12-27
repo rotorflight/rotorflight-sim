@@ -108,7 +108,7 @@ export class FblHeli {
     const lift = this.frame.lift * this.body.scale.y;
     this.body.position.copy(at(-cx, -cy, lift - cz));
     const { x, y } = config.airframe.skids;
-    this.skidPoints = x.flatMap((along) => [-y, y].map((right) => at(along - cx, right - cy, -cz)));
+    this.skidPoints = x.flatMap((along) => [-y, y].map((right) => at(along * config.scale - cx, right * config.scale - cy, -cz)));
     this.m = materials(this.shape.colors[0]);
     this.blades = config.blades;
     this.angle = Math.PI / 2;                    // blades across: how a heli is parked

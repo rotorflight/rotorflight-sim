@@ -223,20 +223,20 @@ class Flight(unittest.TestCase):
         h = airborne(load_model('fbl700'))
         pilot = Pilot(h)
         side = drift = 0.0
-        for _ in range(int(10 / DT)):
-            # lean against the drift, slowly
-            side += (-h.vel[1] * 0.10 - side) * DT * 2
-            drift += (h.vel[0] * 0.10 - drift) * DT * 2
-            pilot.roll += side * 0.5 * DT
-            pilot.pitch += drift * 0.5 * DT
+        for _ in range(int(12 / DT)):
+            # lean against the drift until there is none
+            side -= h.vel[1] * 0.03 * DT
+            drift += h.vel[0] * 0.03 * DT
+            pilot.roll, pilot.pitch = side - 0.08 * h.vel[1], drift + 0.08 * h.vel[0]
             pilot(h.coll_hover + 0.05 * h.vel[2])
-        pilot.roll = pilot.pitch = 0.0
         self.assertAlmostEqual(h.rotor_rpm, 1800, delta=20)
         power = h.shaft_torque * h.w
         self.assertTrue(500 < power < 1000, power)
         self.assertTrue(0.10 < pilot.trim[2] < 0.30, pilot.trim)
         lean = math.degrees(math.atan2(h.shaft_torque / 0.955, h.mass * G))
         self.assertTrue(2.0 < lean < 8.0, lean)
+        self.assertAlmostEqual(math.degrees(euler(h.q)[0]), lean, delta=0.5)       # + is right
+        self.assertLess(abs(h.vel[1]), 0.05)
 
     def test_translational_lift(self):
         """The hover's collective at 8 m/s: more than 1 g."""

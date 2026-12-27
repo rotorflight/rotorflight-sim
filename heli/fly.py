@@ -65,6 +65,7 @@ SPIN = 0.98                   # of the headspeed: how fast auto-arm keeps the ro
 SPIN_TIME = 15.0              # s that takes at most
 NOT_AGAIN = ('heli', 'defaults', 'reboot')     # resets that auto-arm leaves to the pilot
 HARD_LANDING = 4.0            # m/s into the ground: a crash
+AT_REST = (0.0, 0.0, 0.0, -0.3)      # the sticks of a heli on the ground
 
 REST = ((0.0, 0.0, 0.0), (0.0, 0.0, -9.80665), (1.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0))   # rates, specific force, attitude, velocity
 
@@ -118,7 +119,8 @@ HELIS = {
     'blade360': dict(name='Blade 360', model='blade360', rpm=2100),
 }
 
-MOTOR_US = (1000, 1150, 2000)      # off; hold: below the governor's handover, so AUTOROTATION; on
+# off; hold: just above off (1045), where the motor gets 1-2 % and the governor does not run: AUTOROTATION; on
+MOTOR_US = (1000, 1060, 2000)
 
 
 def channels(axes, switches):
@@ -198,9 +200,14 @@ class MspStream:
             self.buf = self.buf[6 + size:]
 
 
+class Stopped(Exception):
+    """shutdown() came before the firmware was up."""
+
+
 class Firmware:
     """The SITL process: configured once per run directory, started in lockstep, and
     started again on the same configuration whenever it reboots."""
+    patience = 20.0                      # s for a boot to come to an end, before it is killed
 
     def __init__(self, elf, rundir, commands):
         self.elf, self.rundir, self.commands = elf, rundir, commands
@@ -211,6 +218,7 @@ class Firmware:
         self.error = None
         self.boots = 0
         self.stopping = False
+        self._starting = threading.Lock()        # no process starts once shutdown() has begun
         self._thread = None
 
     @property
@@ -251,11 +259,19 @@ class Firmware:
                 self.radio.setblocking(False)
             self.boots += 1
             self.ready = not self.stopping
+        except Stopped:
+            pass
         except Exception as e:            # shown in the page and on the console by the loop
             self.error = '%s: %s' % (type(e).__name__, e)
 
+    def _launch(self, name, lockstep):
+        with self._starting:
+            if self.stopping:
+                raise Stopped
+            self.proc, self.log = hb.start_sitl(self.elf, self.rundir, name, lockstep)
+
     def _start(self, name, lockstep):
-        self.proc, self.log = hb.start_sitl(self.elf, self.rundir, name, lockstep)
+        self._launch(name, lockstep)
         raise_priority(self.proc)
         log = os.path.join(self.rundir, name + '.log')
         if not hb.wait_for(log, 'bind port %d for UART1\n' % hb.uart_port(1), 15):
@@ -263,8 +279,9 @@ class Firmware:
 
     def _configure(self):
         """First flight in this directory: defaults, then the heli's settings by CLI."""
-        subprocess.run([self.elf], cwd=self.rundir, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=30)
+        self._launch('defaults', False)
+        self.proc.wait(30)
+        self.log.close()
         self._cli(self.commands)
         with open(self.configured, 'w') as f:
             f.write('\n'.join(self.commands) + '\n')
@@ -328,9 +345,15 @@ class Firmware:
         return new
 
     def shutdown(self):
-        self.stopping = True
+        """Nothing of this firmware runs any more afterwards. A boot may finish the step it is at:
+        that can be the CLI saving the settings."""
+        with self._starting:
+            self.stopping = True
         if self._thread:
-            self._thread.join(20)
+            self._thread.join(self.patience)
+            if self._thread.is_alive() and self.proc and self.proc.poll() is None:
+                self.proc.kill()          # it hangs
+            self._thread.join()
         self.close()
 
 
@@ -348,7 +371,7 @@ class Simulator:
         self.timeouts = 0
         self.ctrl = (0.0,) * 5           # throttle, roll, pitch, yaw, collective
         self.pulses = (0.0,) * 8         # servo outputs, us
-        self.axes, self.switches = (0.0, 0.0, 0.0, -0.3), (0, 0, 1, 0, 0)
+        self.axes, self.switches = AT_REST, (0, 0, 1, 0, 0)
         self.resets, self.reset_why = 0, None
         self.crash = None                # (reason, time)
         self.must_disarm = False         # after a reset, until the arm switch was off
@@ -428,6 +451,13 @@ class Simulator:
             self.must_disarm = False
         if not switches[0] or not switches[4]:
             self.rearm = None            # the arm switch and auto-arm itself both call it off
+
+    def nobody(self):
+        """No sticks arrive and the heli is on the ground: disarmed, until a pilot arms it."""
+        _, _, acro, _, auto = self.switches
+        self.must_disarm = self.must_disarm or bool(self.switches[0])
+        self.rearm = None
+        self.axes, self.switches = AT_REST, (0, 0, acro, 0, auto)
 
     def rc_frame(self):
         arm, motor, acro, rescue = self.switches[:4]
@@ -633,7 +663,7 @@ def fly(sim, gui, hangar, seconds=None):
                 if want and not radio_link.rate_fits(sim.fw.radio_configured, want):
                     sim.fw.radio_rate = want
                 boot(sim, gui)
-            elif name == 'defaults':
+            elif name == 'defaults' and value == sim.craft.name:      # not one that another page changed to
                 sim.fw.shutdown()
                 sim.fw = sim.craft.fw = sim.fw.again(sim.link.rate())
                 sim.fw.forget()
@@ -661,12 +691,14 @@ def fly(sim, gui, hangar, seconds=None):
             sim.rebooted()
             fw.boot()
         pilot = gui.pilot_input()
-        if pilot:
+        absent = pilot is None or pilot[0] > INPUT_TIMEOUT
+        if not absent:
             sim.set_input(*pilot[1:])
+        elif sim.heli.on_ground:
+            sim.nobody()
         # Nobody at the sticks with the heli in the air: stop the clock. On the ground it
         # keeps running, so the Configurator stays connected.
-        absent = (pilot is None or pilot[0] > INPUT_TIMEOUT) and not sim.heli.on_ground
-        paused = paused_by_user or absent
+        paused = paused_by_user or (absent and not sim.heli.on_ground)
         if not fw.ready or paused:
             gui.publish(sim.state('ok' if fw.ready else 'boot', speed, paused))
             time.sleep(0.02)
@@ -726,6 +758,25 @@ def shape_of(heli, setup):
 
 
 ALIASES = {'stratos200': 'bo105_200'}     # the preset's name: that heli wears the fuselage
+
+
+def claim(folder):
+    """The folder with the configurations for this simulator alone: a second one would write to the
+    same settings, or delete them (--fresh). -> an open file, to keep until the end; None: taken."""
+    os.makedirs(folder, exist_ok=True)
+    f = open(os.path.join(folder, 'in-use'), 'a')
+    try:
+        if os.name == 'nt':
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return None
+    return f
 
 
 class Craft:
@@ -823,6 +874,9 @@ def main():
     elf = os.path.abspath(a.elf)
     if not os.path.isfile(elf):
         ap.error('no such file: %s' % elf)
+    lock = claim(a.dir)
+    if not lock:
+        ap.error('another simulator uses %s: end that one, or give this one its own --dir' % os.path.abspath(a.dir))
     hangar = Hangar(elf, a)
     try:
         craft = hangar.first()
@@ -831,7 +885,7 @@ def main():
     radio = radio_link.RadioLink()
     gui = GuiServer(hangar.page_config(craft),
                     {'reset': None, 'pause': None, 'wind': tuple(WINDS), 'heli': tuple(hangar.choices),
-                     'defaults': None}, port=a.port, radio=radio)
+                     'defaults': tuple(hangar.choices)}, port=a.port, radio=radio)
     gui.start()
     print('%s at %d rpm. Flying field: %s' % (craft.title, craft.rpm, gui.url))
     print('Configurator: tcp://127.0.0.1:%d. Configuration: %s. Ctrl-C ends.'
@@ -856,6 +910,7 @@ def main():
     finally:
         sim.fw.shutdown()
         gui.stop()
+        lock.close()
     print('%.0f s flown, %d steps without reply' % (sim.t, sim.timeouts))
     return code
 

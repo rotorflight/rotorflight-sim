@@ -407,8 +407,11 @@ class Dongle:
     @property
     def rate(self):
         """Bytes/s to ask of the firmware; None while that is not clear."""
-        if not self.linked or self.clock() - self.linked_since < SETTLED or (self.info and not self.known):
+        now = self.clock()
+        if not self.linked or now - self.linked_since < SETTLED:
             return None
+        if self.info and 0 <= now - self.info_at - INFO_FOR < SETTLED:
+            return None                                    # its LINK_INFO is late; after that, an ordinary receiver
         return SPORT_RATE if self.sport else self.budget
 
     def status(self):
@@ -523,14 +526,20 @@ class RadioLink:
             return self.dongle.rate if self.dongle else None
 
     def firmware_gone(self):
-        self.from_fc = Splitter()
-        self.telemetry = Telemetry()
+        """What was meant for it is not for the next one, which can be another heli's."""
+        with self.lock:
+            self.from_fc = Splitter()
+            self.telemetry = Telemetry()
+            self.firmware_new = True
 
     def exchange(self, uart, rc, dt, statistics):
         """Every dt of simulated time: sticks and requests to the firmware, telemetry back.
         rc: channels in us. statistics: send the link statistics as well."""
         with self.lock:
             dongle = self.dongle
+            if self.firmware_new and dongle:
+                dongle.requests.clear()                    # from before it ran
+            self.firmware_new = False
             data = rc_frame(rc)
             if statistics:
                 data += statistics_frame(dongle.quality, dongle.signal) if dongle and dongle.linked else statistics_frame(100)

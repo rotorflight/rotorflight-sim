@@ -327,6 +327,9 @@ class Inflow(unittest.TestCase):
                 self.assertAlmostEqual(fast[2], -fast[1], delta=0.02 * top)
                 self.assertEqual(h.stalled(0.8 * top, h.nominal_w), 0.8 * top)
                 self.assertAlmostEqual(h.stalled(5 * top, 0.9 * h.nominal_w), 0.81 * top, places=3)
+                for n in (0.5 * top, 0.95 * top, -0.95 * top):
+                    self.assertAlmostEqual(h.stalled(h.unstalled(n, h.nominal_w), h.nominal_w), n)
+                self.assertEqual(h.unstalled(1.01 * top, h.nominal_w), math.inf)
 
     def test_stall_from_the_slope(self):
         """A heli of unknown blades: its limit follows from its own thrust law."""

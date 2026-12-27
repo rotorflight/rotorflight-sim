@@ -27,6 +27,7 @@ import jackknife  # noqa: E402
 import model_params as mp  # noqa: E402
 import train  # noqa: E402
 from fingerprint import group_id, setup  # noqa: E402
+from heli_model import Fitted, MODELS, from_params  # noqa: E402
 from synthetic import TRUTH, fly  # noqa: E402
 
 SHORT = dict(rpms=(1800, 2100), hover_s=9.0, noise_s=20.0, doublets=6)
@@ -87,6 +88,22 @@ class Training(unittest.TestCase):
                 self.assertEqual(h['gate'], 'ok')
                 # the height hold moves the collective a little around the trim
                 self.assertAlmostEqual(h['collective'], mp.hover_collective(TRUTH, rpm), delta=0.012)
+
+    def test_hover_collective_with_stall(self):
+        """The scored collective hovers in the model itself, or there is no hover."""
+        p, _ = mp.prior({'size_class': 200, 'tail': {'type': 'motor'}})
+        h = from_params(p)
+        for rpm in (2900, 3000, 3600):
+            c = mp.hover_collective(p, rpm)
+            self.assertAlmostEqual(h.thrust_g(c, rpm * 2 * np.pi / 60), 1.0, places=6)
+        self.assertEqual(mp.hover_collective(p, 2700), 1.0)       # below 1 g at any collective
+
+    def test_prior_of_every_preset(self):
+        for name in MODELS:
+            p, prov = mp.prior({'preset': name, 'size_class': 500})
+            fitted = issubclass(MODELS[name], Fitted)
+            self.assertEqual(set(prov.values()), {'preset %s' % name if fitted else 'size prior (500 class, M7R dynamics)'})
+            from_params(p)
 
     def test_yaw(self):
         for rpm in (1800, 2100):

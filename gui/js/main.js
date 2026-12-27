@@ -80,7 +80,7 @@ function bindControls(cameras, panels, flown) {
       const button = document.getElementById("defaults");
       if (button.dataset.sure) {
         askAgain(button);
-        if (await tell("defaults")) panels.toggle("bench");
+        if (await tell("defaults", flown.config.heli)) panels.toggle("bench");
         return;
       }
       button.dataset.sure = "yes";
@@ -231,6 +231,7 @@ async function main() {
   const toPilot = new THREE.Vector3();
   let resets = null;
   let crash = null;
+  let restoring = false;
   let last = seconds();
   renderer.setAnimationLoop(() => {
     const now = seconds();
@@ -250,10 +251,14 @@ async function main() {
       if (state.again) input.flyAgain(state.why !== "user");
       else input.allOff();
       if (state.why === "user") hud.toast("Back at the start");
-      if (state.why === "defaults") hud.toast("Original settings restored");
+      restoring = state.why === "defaults";
       if (state.why === "reboot") hud.toast("The flight controller rebooted in the air. Back at the start");
     }
     resets = state.resets;
+    if (restoring && state.fc === "ok" && state.blockers) {        // the firmware runs on them
+      restoring = false;
+      hud.toast("Original settings restored");
+    }
     if (state.crash && !crash) hud.toast(state.crash);
     crash = state.crash;
 
