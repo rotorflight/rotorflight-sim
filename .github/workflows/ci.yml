@@ -177,6 +177,34 @@ jobs:
     - name: Replay of a real flight (Stratos 200, 3300 rpm, motorized tail)
       run: python3 heli/heli_bridge.py firmware/obj/main/rotorflight_SITL.elf --replay-case heli/replays/stratos_3300 --check
 
+  quickstart:
+
+    # the one-command setup on a machine without any of it, with the newest compiler there
+    # is (the other Linux jobs are pinned to an older one), up to a running simulator
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: ubuntu-latest
+          command: ./quickstart.sh
+          offline: --no-update
+        - os: windows-latest
+          command: ./quickstart.cmd
+          offline: -NoUpdate
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+
+    steps:
+    - name: Check out repository
+      uses: actions/checkout@v4
+
+    - name: Set up and start
+      run: ${{ matrix.command }} --no-browser --seconds 20
+
+    - name: Start again without updates
+      run: ${{ matrix.command }} ${{ matrix.offline }} --no-browser --seconds 5 --heli bo105_200
+
   profile-switch:
 
     # rotorflight-firmware#586: the OMP M7R's downshift from its 2000 rpm profile to its

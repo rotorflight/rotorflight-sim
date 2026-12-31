@@ -22,7 +22,40 @@ There are two ways to use it:
 | [`RADIO_LINK.md`](RADIO_LINK.md) | the interface that brings the simulator's telemetry to the pilot's own radio, through a wireless USB dongle or a receiver on a USB-UART adapter: for makers of dongles and of simulators. `heli/fly.py` implements it; no real dongle was tried yet |
 | [`tests/`](tests/test_model.py) | unit tests of the models alone, without the firmware (`python3 -m unittest discover -s tests`); `fly_check.py` flies the simulator end to end |
 
-## Quick start
+## Fly it: one command
+
+Gets everything, compiles the firmware and opens the simulator in the browser. The first time
+takes 5 to 10 minutes and about 2 GB of disk space on Windows, 0.4 GB on Linux.
+
+Windows 10 or 11, in PowerShell (needs nothing installed, and no administrator):
+
+```powershell
+irm https://raw.githubusercontent.com/rotorflight/rotorflight-sim/master/quickstart.ps1 | iex
+```
+
+Linux (it asks before it installs git, make or gcc):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/rotorflight/rotorflight-sim/master/quickstart.sh | bash
+```
+
+Everything is in the folder `rotorflight-sim` in your user folder (on Windows in `C:\rotorflight-sim`
+if the user name has letters like umlauts: the compiler fails there). To fly again, with the latest
+version, start `quickstart.cmd` (Windows) or `./quickstart.sh` (Linux) there; to uninstall, delete
+the folder. In a checkout of this repository the same scripts set up that checkout.
+
+Options go behind it, e.g. `quickstart.cmd --heli bo105_200` for those of `heli/fly.py`. Its own:
+
+| Windows | Linux | |
+|---|---|---|
+| `-Dir DIR` | `--dir DIR` | install somewhere else |
+| `-Firmware REF` | `--firmware REF` | another firmware than master: a branch, a tag, or a pull request to try as `pull/<number>/head` |
+| `-NoUpdate` | `--no-update` | start what is there |
+| `-NoStart` | `--no-start` | set up only |
+
+How to fly: [Fly by hand](heli/README.md#fly-by-hand).
+
+## Quick start by hand
 
 Build the SITL in a firmware checkout (see `src/main/target/SITL/README.md` there):
 
