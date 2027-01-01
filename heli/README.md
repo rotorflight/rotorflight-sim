@@ -246,6 +246,9 @@ opens `http://127.0.0.1:5780/`.
   arming is the pilot's, and the arm switch ends it: off, the heli stays off. With a radio its
   switches stay where they are; in throttle hold the rotor waits for the motor switch. After another heli, restored settings or a
   reboot of the firmware the pilot arms as usual.
+- **Trees, the hut, the fence, tables, bales and the windsock's pole** are solid. A turning main or
+  tail rotor in one of them is a crash, and so is flying the body into it faster than 2 m/s, or
+  landing on it faster than 4 m/s. Slower, the skids stand on what they touch: on a table or the hut's roof.
 - The keyboard: `W`/`S` collective, `A`/`D` yaw, arrows cyclic, `1` arm, `2` motor, `3` throttle
   hold (autorotation), `4` acro/angle, `5` auto-arm, `Space` rescue, `R` reset, `V` view (pilot, chase,
   inspect: drag and wheel), `K` canopy.
@@ -270,6 +273,11 @@ More about them:
 - The Bo 105 700 and 500 are put together from the published size, weight and headspeed of such
   models; no log of one was at hand. The fuselage counts as drag, in the downwash too, and has a
   stabilizer; its own lift and turning moments in fast flight are not modelled.
+- What stands on the field is described once, in `gui/field.json`: the page draws it from there and
+  `obstacles.py` makes the solids to collide with from it. Something moved or added there (of a kind
+  that is there already) is in both. Tree crowns are three cylinders each, as wide as the pictures
+  on average, and only stop a heli: nothing stands on leaves. The windsock's cloth, the trees of the
+  horizon's photo and the pilot cannot be hit. `heli_bridge.py` flies without obstacles.
 - The fitted models are derivatives around the hover: good for tuning close to it, less so
   for fast forward flight. No model has been checked against logs of 3D flight.
 - The computer has to manage 4000 firmware cycles a second beside the browser. If it cannot

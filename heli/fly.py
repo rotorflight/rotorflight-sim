@@ -41,6 +41,7 @@ import radio_link                                             # noqa: E402
 from configs import load_dump                                 # noqa: E402
 from gui_server import DEFAULT_PORT, GuiServer                # noqa: E402
 from heli_model import body_to_earth, euler, load_model, resolve   # noqa: E402
+from obstacles import Collider, HARD_LANDING, Obstacles, read_field, solids_of   # noqa: E402
 from physical import read_airframe                        # noqa: E402
 from sensors import Sensors                                   # noqa: E402
 from servos import Servos, TYPES as SERVO_TYPES               # noqa: E402
@@ -64,7 +65,7 @@ AUTO_CRASH_TIME = 1.0         # the same with auto-arm: the pilot wants to fly a
 SPIN = 0.98                   # of the headspeed: how fast auto-arm keeps the rotor for the motor
 SPIN_TIME = 15.0              # s that takes at most
 NOT_AGAIN = ('heli', 'defaults', 'reboot')     # resets that auto-arm leaves to the pilot
-HARD_LANDING = 4.0            # m/s into the ground: a crash
+LOOK_EVERY = int(0.002 / DT)  # steps between two looks at the obstacles: 8 cm at 40 m/s
 AT_REST = (0.0, 0.0, 0.0, -0.3)      # the sticks of a heli on the ground
 
 REST = ((0.0, 0.0, 0.0), (0.0, 0.0, -9.80665), (1.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0))   # rates, specific force, attitude, velocity
@@ -362,6 +363,7 @@ class Simulator:
 
     def __init__(self, craft, wind_level='off', radio=None):
         self.link = radio or radio_link.RadioLink()
+        self.obstacles = Obstacles(solids_of(read_field()))
         self.take(craft)
         self.out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.out.bind(('127.0.0.1', hb.OUTPUT_PORT))
@@ -385,6 +387,7 @@ class Simulator:
     def take(self, craft):
         self.craft, self.heli, self.fw = craft, craft.heli, craft.fw
         self.servos, self.sensors = craft.servos, craft.sensors
+        self.collider = Collider(self.obstacles, craft.heli, shape_of(craft.heli, craft.setup))
 
     def drain(self):
         """Outputs of a firmware that is gone: left in the queue they would delay all that follow."""
@@ -425,6 +428,7 @@ class Simulator:
         heli.servo_xy, heli.turb_state = [0.0, 0.0], [0.0, 0.0, 0.0]
         if hasattr(heli, 'yaw_lag'):
             heli.yaw_lag = 0.0
+        self.collider.look()
         self.ctrl = (0.0,) * 5
         self.crash = None
         self.must_disarm = True
@@ -496,10 +500,14 @@ class Simulator:
 
     def check_crash(self, was_on_ground):
         """The model's skids carry any landing; a real heli's don't. A crash is a rotor
-        blade in the ground with the rotor turning, or hitting the ground hard."""
+        blade in the ground with the rotor turning, or hitting the ground hard. The same
+        for what stands on the field."""
         heli = self.heli
         if not all(map(math.isfinite, (*heli.pos, *heli.vel, *heli.rates))):
             return 'The model diverged'
+        why = self.collider.knock() or (self.n % LOOK_EVERY == 0 and self.collider.strike())
+        if why:
+            return why
         if heli.on_ground and not was_on_ground and self.fall_speed > HARD_LANDING:
             return 'Hard landing, %.1f m/s' % self.fall_speed
         self.fall_speed = heli.vel[2]
@@ -558,6 +566,8 @@ class Simulator:
         if self.wind.speed or self.wind.gust:
             rel = math.dist(heli.vel, heli.wind_e)
             heli.wind_e = self.wind.step(DT, max(heli.altitude, 0.0), rel)
+        if self.n % LOOK_EVERY == 0:
+            self.collider.look()
         if self.crash:
             heli.w = 0.0                 # the rotor is gone; what is left falls and slides
             heli.step(DT, 0.0, 0.0, 0.0, 0.0, 0.0)
@@ -575,6 +585,8 @@ class Simulator:
             self.crash = (why, self.t)
             self.rearm = None
             heli.rates = [0.3 * r for r in heli.rates]
+            if self.collider.in_leaves():
+                heli.vel = [0.2 * v for v in heli.vel]           # the branches catch most of it
 
     def reply(self, cmd, payload):
         if cmd != hb.MSP_STATUS or len(payload) < 21:

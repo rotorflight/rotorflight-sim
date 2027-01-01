@@ -1,6 +1,7 @@
 // The flying field: a photo for the sky and the horizon (backdrop.js), trees and grass
 // (plants.js), and here the ground with the runway, and a few objects to judge distance by.
-// The pictures are in gui/assets, everything else is generated.
+// The pictures are in gui/assets, everything else is generated. What can be hit stands where
+// field.json says: the simulator (heli/obstacles.py) reads the same file.
 //
 // Axes: the start point is the origin, the runway runs along -Z, its right-hand
 // side is +X. The model's ground is a flat plane, so everything in reach is flat too.
@@ -199,7 +200,7 @@ function streaks(rand, base, count, spread, gaps = 0) {
 }
 
 // Things of a known size, mostly across the runway where the pilot looks.
-function objects(rand) {
+function objects(rand, { hut, fence, tables, bale, bales }) {
   const group = new THREE.Group();
   const paint = (map) => new THREE.MeshLambertMaterial({ map });
   const wood = paint(streaks(rand, "#7d6a52", 500, 0.22));
@@ -208,51 +209,51 @@ function objects(rand) {
   const tiles = paint(streaks(rand, "#5e3a30", 500, 0.25, 16));
 
   const posts = [];
-  for (let z = 60; z > -230; z -= 5) {
-    posts.push({ p: new THREE.Vector3(-42, 0.53 + rand() * 0.05, z), s: new THREE.Vector3(1, 1, 1), turn: rand() * 0.4 });
+  for (let along = fence.from; along < fence.to; along += fence.every) {
+    posts.push({ p: new THREE.Vector3(fence.right, 0.53 + rand() * 0.05, -along), s: new THREE.Vector3(1, 1, 1), turn: rand() * 0.4 });
   }
   group.add(instances(new THREE.CylinderGeometry(0.055, 0.065, 1.15, 8), wood, posts));
-  for (const y of [0.5, 0.95]) box(group, wood, [0.04, 0.09, 290], [-42, y, -85]);
+  for (const y of [0.5, 0.95]) box(group, wood, [0.04, 0.09, fence.to - fence.from], [fence.right, y, -(fence.from + fence.to) / 2]);
 
-  const bales = [];
-  for (let i = 0; i < 26; i++) {
-    bales.push({
-      p: new THREE.Vector3(-58 - rand() * 85, 0.62, 80 - rand() * 330),
-      s: new THREE.Vector3(1, 1, 1), turn: rand() * 3,
-    });
-  }
-  group.add(instances(new THREE.CylinderGeometry(0.65, 0.65, 1.2, 28).rotateZ(Math.PI / 2), straw, bales));
+  group.add(instances(new THREE.CylinderGeometry(bale.radius, bale.radius, bale.length, 28).rotateZ(Math.PI / 2), straw,
+    bales.map(([along, right, turn]) => ({ p: new THREE.Vector3(right, bale.up, -along), s: new THREE.Vector3(1, 1, 1), turn }))));
 
   // Club hut and benches behind the pilot (seen from the chase camera).
-  box(group, planks, [6, 2.6, 10], [44, 1.3, -14]);
-  for (const s of [-1, 1]) {
-    const side = box(group, tiles, [4.1, 0.12, 11], [44 + s * 1.75, 3.35, -14]);
-    side.rotation.z = -s * 0.42;
+  const [x, z] = [hut.right, -hut.along];
+  const { roof } = hut;
+  box(group, planks, [hut.width, hut.height, hut.length], [x, hut.height / 2, z]);
+  const slope = Math.atan2(roof.ridge - roof.low, roof.width / 2);
+  for (const s of [-1, 1]) {                        // the tiles' upper side is the outline's
+    const side = box(group, tiles, [Math.hypot(roof.ridge - roof.low, roof.width / 2), 0.12, roof.length],
+      [x + s * (roof.width / 4 - 0.06 * Math.sin(slope)), (roof.ridge + roof.low) / 2 - 0.06 * Math.cos(slope), z]);
+    side.rotation.z = -s * slope;
   }
-  const gable = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, 9.98, 3, 1).rotateX(Math.PI / 2).rotateZ(Math.PI).scale(1.155, 0.3, 1), planks);
-  gable.position.set(44, 3.0, -14);
+  const gable = new THREE.Mesh(new THREE.CylinderGeometry(hut.width / 2, hut.width / 2, hut.length - 0.02, 3, 1).rotateX(Math.PI / 2).rotateZ(Math.PI).scale(1.155, 0.3, 1), planks);
+  gable.position.set(x, 3.0, z);
   group.add(gable);
   const dark = new THREE.MeshLambertMaterial({ color: "#20262b" });
-  box(group, dark, [0.06, 2.0, 0.95], [40.98, 1.0, -11]);
-  for (const z of [-14.5, -17]) box(group, dark, [0.06, 0.9, 1.3], [40.98, 1.55, z]);
-  for (const z of [6, 1, -28, -34]) {               // tables with their benches
-    box(group, wood, [0.8, 0.06, 2], [27, 0.75, z]);
-    for (const x of [-0.75, 0.75]) box(group, wood, [0.28, 0.05, 2], [27 + x, 0.45, z]);
-    for (const e of [-0.7, 0.7]) box(group, wood, [1.6, 0.08, 0.08], [27, 0.40, z + e]);
-    for (const e of [-0.7, 0.7]) box(group, wood, [0.1, 0.75, 0.08], [27, 0.37, z + e]);
+  const front = x - hut.width / 2 - 0.02;
+  box(group, dark, [0.06, 2.0, 0.95], [front, 1.0, z + 3]);
+  for (const along of [0.5, 3]) box(group, dark, [0.06, 0.9, 1.3], [front, 1.55, z - along]);
+  for (const [along, right] of tables.at) {         // tables with their benches
+    const { width, length, height, bench } = tables;
+    box(group, wood, [width, 0.06, length], [right, height - 0.03, -along]);
+    for (const s of [-1, 1]) box(group, wood, [bench.width, 0.05, length], [right + s * bench.off, bench.height - 0.025, -along]);
+    for (const e of [-0.7, 0.7]) box(group, wood, [1.6, 0.08, 0.08], [right, 0.40, -along + e]);
+    for (const e of [-0.7, 0.7]) box(group, wood, [0.1, 0.75, 0.08], [right, 0.37, -along + e]);
   }
   return group;
 }
 
 class Windsock {
-  constructor() {
+  constructor({ along, right, height, radius }) {
     this.object = new THREE.Group();
-    this.object.position.set(-19, 0, -38);
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.06, 5, 10), new THREE.MeshLambertMaterial({ color: "#e8e8e8" }));
-    pole.position.y = 2.5;
+    this.object.position.set(right, 0, -along);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.67 * radius, radius, height, 10), new THREE.MeshLambertMaterial({ color: "#e8e8e8" }));
+    pole.position.y = height / 2;
     this.object.add(pole);
     this.heading = new THREE.Group();
-    this.heading.position.y = 4.9;
+    this.heading.position.y = height - 0.1;
     this.object.add(this.heading);
     // Five rings, each hanging from the one before.
     this.parts = [];
@@ -292,28 +293,29 @@ export class Field {
   static async load(scene, renderer) {
     const loader = new THREE.TextureLoader();
     const names = ["sky.jpg", "horizon.jpg", "meadow.jpg", "lawn.jpg", "asphalt.jpg", "trees.webp"];
-    const [sky, horizon, meadow, lawn, asphalt, atlas] = await Promise.all(names.map((name) => loader.loadAsync(`assets/${name}`)));
+    const [layout, sky, horizon, meadow, lawn, asphalt, atlas] = await Promise.all([
+      fetch("field.json").then((answer) => answer.json()), ...names.map((name) => loader.loadAsync(`assets/${name}`))]);
     for (const texture of [sky, horizon, meadow, lawn, asphalt, atlas]) texture.colorSpace = THREE.SRGBColorSpace;
     for (const texture of [meadow, lawn, asphalt]) {
       texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
       texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
     }
     atlas.anisotropy = 4;
-    return new Field(scene, renderer, { sky, horizon, meadow, lawn, asphalt, atlas });
+    return new Field(scene, renderer, { sky, horizon, meadow, lawn, asphalt, atlas }, layout);
   }
 
-  constructor(scene, renderer, textures) {
+  constructor(scene, renderer, textures, layout) {
     this.scene = scene;
     this.rotorDisks = [];
     const rand = random(20261222);
     scene.fog = new THREE.Fog(HAZE, 120, 3200);
-    this.windsock = new Windsock();
+    this.windsock = new Windsock(layout.windsock);
     this.helipad = helipad(rand, renderer.capabilities.getMaxAnisotropy());
     this.backdrop = new Backdrop(textures.sky, textures.horizon);
     this.ground = ground(textures, this.backdrop);
     this.grass = new Grass(rand, LAWN, RUNWAY.width / 2);
     this.dust = new Dust((x, z) => Math.abs(x) < RUNWAY.width / 2 && -z > RUNWAY.from && -z < RUNWAY.to);
-    scene.add(this.backdrop.mesh, this.ground, this.helipad, trees(rand, textures.atlas), objects(rand), this.grass.object, this.dust.object, this.windsock.object);
+    scene.add(this.backdrop.mesh, this.ground, this.helipad, trees(rand, textures.atlas, layout), objects(rand, layout), this.grass.object, this.dust.object, this.windsock.object);
 
     this.sun = new THREE.DirectionalLight("#fff1d8", 3.2);
     this.sun.castShadow = true;

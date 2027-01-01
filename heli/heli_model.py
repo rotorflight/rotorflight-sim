@@ -26,6 +26,7 @@ import os
 import random
 
 G = 9.80665
+OBSTACLE_K = 16.0        # how much stiffer than the skids on the ground an obstacle is
 
 
 def qmul(a, b):
@@ -288,6 +289,7 @@ class Heli:
         self.wind_e = (0.0, 0.0, 0.0)      # air velocity, earth axes (heli/wind.py)
         self.ground = True
         self.ground_g = (0.0, 0.0, 1.0)    # unit normal into the ground (NED): level
+        self.obstacles = ()                # solids within reach (obstacles.py), beside the ground
         self.touchdown_speed = 0.0
         self.touchdown_rpm = 0.0
         self.touchdown_pos = None
@@ -316,6 +318,7 @@ class Heli:
         self.on_ground = True
         self.air_time = 0.0
         self.anchors = {}
+        self.impact = None                # hardest first touch of an obstacle: (m/s, direction into it, which)
         self.specific_force = (0.0, 0.0, -G)
         self.vbat = self.pack_voltage(0.0)
         self.ibat = 0.0
@@ -437,58 +440,76 @@ class Heli:
         Friction sticks and slips: each touching point is tied to an anchor on the ground by
         a spring and damper along it, capped at mu times the normal force - beyond that the
         anchor slides along. So a steady push (the tail on the ground) is held without
-        creeping, and a hard one slides."""
+        creeping, and a hard one slides. Obstacles push back in the same way, only harder: they
+        are of wood, and thin."""
         fe = [0.0, 0.0, 0.0]
         mb = [0.0, 0.0, 0.0]
         g = self.ground_g                        # normal into the ground; level: (0, 0, 1)
         dot = lambda a, b: a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-        if -dot(self.pos, g) > self.cg_height + self.skid_x + self.skid_y + self.hub_height:
+        reach = -dot(self.pos, g) <= self.cg_height + self.skid_x + self.skid_y + self.hub_height
+        if not reach and not self.obstacles:
             self.anchors = {}
             return fe, mb, False                 # no point can reach the ground
         touching = False
-        p, q_, r = self.rates
         anchors = {}
         for k, rb in enumerate(self.skid_points):
             re = body_to_earth(self.q, rb)
             pe = [self.pos[i] + re[i] for i in range(3)]
             depth = dot(pe, g)
-            if depth <= 0.0:
-                continue
-            touching = True
-            # point velocity: CG velocity + omega x r (body), in earth axes
-            wxr = (q_ * rb[2] - r * rb[1], r * rb[0] - p * rb[2], p * rb[1] - q_ * rb[0])
-            we = body_to_earth(self.q, wxr)
-            vp = [self.vel[i] + we[i] for i in range(3)]
-            vn = dot(vp, g)
-            fn = max(0.0, self.skid_k * depth + self.skid_c * vn)
-            # friction in the ground plane: the point's offset from its anchor and its
-            # velocity, both without their normal parts
-            a_ = self.anchors.get(k, pe)
-            e = [pe[i] - a_[i] for i in range(3)]
-            en = dot(e, g)
-            e = [e[i] - en * g[i] for i in range(3)]
-            t = [-self.skid_k * e[i] - self.skid_c * (vp[i] - vn * g[i]) for i in range(3)]
-            cap = self.skid_mu * fn
-            mag = math.sqrt(dot(t, t))
-            if mag > cap:
-                # slipping: friction at its limit, the anchor follows to where the spring
-                # alone would give that limit
-                sc = cap / mag
-                t = [x * sc for x in t]
-                el = math.sqrt(dot(e, e))
-                lim = cap / self.skid_k
-                if el > lim:
-                    a_ = [pe[i] - e[i] / el * lim for i in range(3)]
-            anchors[k] = a_
-            f = tuple(t[i] - fn * g[i] for i in range(3))
-            for i in range(3):
-                fe[i] += f[i]
-            fb = earth_to_body(self.q, f)
-            tau = (rb[1] * fb[2] - rb[2] * fb[1], rb[2] * fb[0] - rb[0] * fb[2], rb[0] * fb[1] - rb[1] * fb[0])
-            for i in range(3):
-                mb[i] += tau[i] / (self.gyration[i] ** 2)
+            if reach and depth > 0.0:
+                touching = True
+                self.push_back(k, rb, pe, depth, g, self.skid_k, self.skid_c, fe, mb, anchors)
+            for o in self.obstacles:
+                hit = o.push(pe)
+                if hit:
+                    touching = True
+                    key = (k, o)
+                    vn = self.push_back(key, rb, pe, hit[0], hit[1], OBSTACLE_K * self.skid_k,
+                                        math.sqrt(OBSTACLE_K) * self.skid_c, fe, mb, anchors)
+                    if key not in self.anchors and (self.impact is None or vn > self.impact[0]):
+                        self.impact = (vn, hit[1], o)
         self.anchors = anchors
         return fe, mb, touching
+
+    def push_back(self, key, rb, pe, depth, g, stiffness, damping, fe, mb, anchors):
+        """One point (rb in body axes, pe in earth axes) `depth` inside a surface whose normal
+        into it is g: adds the surface's force and moment to fe and mb, and the point's anchor to
+        anchors. Returns the speed into the surface."""
+        dot = lambda a, b: a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+        p, q_, r = self.rates
+        # point velocity: CG velocity + omega x r (body), in earth axes
+        wxr = (q_ * rb[2] - r * rb[1], r * rb[0] - p * rb[2], p * rb[1] - q_ * rb[0])
+        we = body_to_earth(self.q, wxr)
+        vp = [self.vel[i] + we[i] for i in range(3)]
+        vn = dot(vp, g)
+        fn = max(0.0, stiffness * depth + damping * vn)
+        # friction in the surface: the point's offset from its anchor and its
+        # velocity, both without their normal parts
+        a_ = self.anchors.get(key, pe)
+        e = [pe[i] - a_[i] for i in range(3)]
+        en = dot(e, g)
+        e = [e[i] - en * g[i] for i in range(3)]
+        t = [-stiffness * e[i] - damping * (vp[i] - vn * g[i]) for i in range(3)]
+        cap = self.skid_mu * fn
+        mag = math.sqrt(dot(t, t))
+        if mag > cap:
+            # slipping: friction at its limit, the anchor follows to where the spring
+            # alone would give that limit
+            sc = cap / mag
+            t = [x * sc for x in t]
+            el = math.sqrt(dot(e, e))
+            lim = cap / stiffness
+            if el > lim:
+                a_ = [pe[i] - e[i] / el * lim for i in range(3)]
+        anchors[key] = a_
+        f = tuple(t[i] - fn * g[i] for i in range(3))
+        for i in range(3):
+            fe[i] += f[i]
+        fb = earth_to_body(self.q, f)
+        tau = (rb[1] * fb[2] - rb[2] * fb[1], rb[2] * fb[0] - rb[0] * fb[2], rb[0] * fb[1] - rb[1] * fb[0])
+        for i in range(3):
+            mb[i] += tau[i] / (self.gyration[i] ** 2)
+        return vn
 
     def update_inflow(self, dt, u, v, w_):
         """Induced velocity for the current thrust, climb and forward speed, in and out of
