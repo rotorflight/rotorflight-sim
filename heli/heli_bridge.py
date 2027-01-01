@@ -1082,14 +1082,15 @@ def check_gps(gps, model, firmware):
                 name, len(rows), 100 * sum(r[0] > 0 for r in rows) / len(rows), min(r[1] for r in rows), max(r[1] for r in rows),
                 max(r[2] for r in rows), max(r[3] for r in rows)))
     bad = []
+    sats = max(4, 3 * len(gps.fitted))
     if len(firmware) < 0.9 * len(model):
         bad.append('replies missing')
     if first is None or first > 15.0:
         bad.append('first fix at %s s, not within 15 s' % first)
     if not upright or not all(r[0] for r in upright):
         bad.append('no steady fix while upright')
-    elif min(r[1] for r in upright) < 12 or max(r[2] for r in upright) > 8.0 or max(r[3] for r in upright) > 2.0:
-        bad.append('upright: at least 12 satellites, 8 m and 2 m/s are asked for')
+    elif min(r[1] for r in upright) < sats or max(r[2] for r in upright) > 8.0 or max(r[3] for r in upright) > 2.0:
+        bad.append('upright: at least %d satellites, 8 m and 2 m/s are asked for' % sats)
     print('GPS CHECK %s' % ('FAILED: ' + '; '.join(bad) if bad else 'passed'))
     return not bad
 

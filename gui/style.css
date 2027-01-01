@@ -147,7 +147,9 @@ input[type="range"] { padding: 0; width: 110px; vertical-align: middle; accent-c
 .side svg { display: block; width: 100%; }
 #gps-sky { height: 226px; }
 #gps-fix[data-state="wait"] { color: var(--signal); }
-#gps-sat { min-height: 2.8em; font-size: 12px; }
+#gps-pick { display: flex; gap: 6px; align-items: flex-start; }
+#gps-pick button { padding: 2px 9px; }
+#gps-sat { flex: 1; min-height: 2.8em; font-size: 12px; }
 #gps-legend { font-size: 12px; }
 .side svg text { fill: var(--dim); font-size: 11px; text-anchor: middle; }
 .side svg .scale, .side svg .name { text-anchor: start; }

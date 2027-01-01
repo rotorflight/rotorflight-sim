@@ -342,7 +342,7 @@ class Receiver:
 
     def exchange_msp(self, send, t, heli):
         """The same for a firmware that cannot drive a receiver on a serial port (provider_for): every
-        fix as MSP_SET_RAW_GPS. send(command, payload)."""
+        fix as MSP_SET_RAW_GPS, which has no heights below the sea. send(command, payload)."""
         epoch = self.epoch
         self.step(t, heli.pos, heli.vel, heli.q, heli.rates)
         if self.epoch != epoch:
@@ -787,7 +787,7 @@ class Receiver:
         elif number == 0x3E and len(body) >= 4 and len(body) == 4 + 8 * body[3]:
             for i in range(body[3]):
                 which, _, _, _, flags = struct.unpack_from('<4BI', body, 4 + 8 * i)
-                for s in SYSTEMS:
+                for s in self.fitted:
                     if GNSS_ID[s] == which:
                         (self.systems.add if flags & 1 else self.systems.discard)(s)
             done = True

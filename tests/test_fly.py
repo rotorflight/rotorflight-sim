@@ -72,6 +72,32 @@ class Boot(unittest.TestCase):
         self.assertLess(took, 10.0)
 
 
+class GpsSetup(unittest.TestCase):
+    """How the firmware gets the position, over several firmwares in one folder."""
+
+    def setup(self, fw, finds):
+        """-> the CLI sessions it took; finds: what the probe of this firmware says"""
+        sessions = []
+        fw._cli, fw._start, fw._end = sessions.append, lambda *_: None, lambda: None
+        with mock.patch.object(fly.gnss, 'provider_for', lambda port: finds):
+            if not fw.gps_configured:
+                fw._configure_gps()
+        self.assertTrue(fw.gps_configured)
+        self.assertEqual(fw.gps_provider, finds)
+        return sessions
+
+    def test_every_firmware_is_looked_at_once(self):
+        uart, msp = fly.gnss.firmware_commands(), fly.gnss.firmware_commands('MSP')
+        with tempfile.TemporaryDirectory() as d:
+            old, new = (os.path.join(d, name) for name in ('old.elf', 'new.elf'))
+            for name in (new, old):
+                open(name, 'w').close()
+            os.utime(old, (1e9, 1e9))                    # built long before
+            for elf, finds, sessions in ((new, 'UBLOX', [uart]), (new, 'UBLOX', []), (old, 'MSP', [uart, msp]), (old, 'MSP', []),
+                                         (new, 'UBLOX', [uart])):
+                self.assertEqual(self.setup(fly.Firmware(elf, d, []), finds), sessions)
+
+
 class Settings(unittest.TestCase):
 
     def test_one_simulator_per_folder(self):

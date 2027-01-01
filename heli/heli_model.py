@@ -318,7 +318,7 @@ class Heli:
         self.on_ground = True
         self.air_time = 0.0
         self.anchors = {}
-        self.impact = None                # hardest first touch of an obstacle: (m/s, direction into it, which)
+        self.impact = []                  # first touches of obstacles: (m/s, direction into it, which)
         self.specific_force = (0.0, 0.0, -G)
         self.vbat = self.pack_voltage(0.0)
         self.ibat = 0.0
@@ -466,8 +466,8 @@ class Heli:
                     key = (k, o)
                     vn = self.push_back(key, rb, pe, hit[0], hit[1], OBSTACLE_K * self.skid_k,
                                         math.sqrt(OBSTACLE_K) * self.skid_c, fe, mb, anchors)
-                    if key not in self.anchors and (self.impact is None or vn > self.impact[0]):
-                        self.impact = (vn, hit[1], o)
+                    if key not in self.anchors:
+                        self.impact.append((vn, hit[1], o))
         self.anchors = anchors
         return fe, mb, touching
 

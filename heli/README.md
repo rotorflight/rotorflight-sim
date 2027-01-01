@@ -322,7 +322,7 @@ More about them:
 5. **Protocol.** The firmware's own u-blox driver sets the receiver up and reads it, over UART4
    (TCP 5764): NAV-PVT, NAV-SAT and the rest. A firmware whose SITL ends when a driver changes the baud
    rate (without `tcpSetBaudRate` in `drivers/serial_tcp.c`) gets position, speed and satellite count by
-   `MSP_SET_RAW_GPS` instead; `fly.py` finds out which at the first start.
+   `MSP_SET_RAW_GPS` instead; `fly.py` finds out which at the first start with a firmware.
 
 `fly.py --gps GPS,GLO` has a receiver for these systems only, `--gps off` none. `heli_bridge.py --gps`
 flies its tests with one, under the same sky every time, and with `--check` compares what the firmware

@@ -798,13 +798,14 @@ def gps(check, elf, instance, heli):
         inverted = look(10)
         check('still flying inverted', abs(page.state['att'][0]) > 2.7 and not page.state['crash'], '%.1f m high' % page.state['height'])
         check('inverted: the signals are at least 7 dB weaker', inverted[1] < upright[1] - 7, '%.0f dB-Hz' % inverted[1])
-        check('inverted: satellites drop out', inverted[0] < upright[0] - 2, '%d in use' % inverted[0])
         check('inverted: the position gets worse', inverted[2] > upright[2], '%.1f m off' % inverted[2])
         turn_over(page, 15.0, False)
         page.wait(lambda s: abs(s['att'][0]) < 0.2, 6)
         time.sleep(8)
         again = look(2)
         check('upright again: satellites and signals are back', again[0] >= upright[0] - 3 and again[1] > upright[1] - 1.5, '%d, %.0f dB-Hz, %.1f m' % again)
+        # not against the first look: after a cold start it is still collecting them then
+        check('inverted: satellites had dropped out', inverted[0] < again[0] - 2, '%d in use, %d upright' % (inverted[0], again[0]))
         check('runs in real time', page.state['speed'] > 0.97, '%.2fx' % page.state['speed'])
     finally:
         sim.close()
