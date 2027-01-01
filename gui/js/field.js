@@ -6,6 +6,7 @@
 // Axes: the start point is the origin, the runway runs along -Z, its right-hand
 // side is +X. The model's ground is a flat plane, so everything in reach is flat too.
 import * as THREE from "three";
+import { BLUE, GRAPHITE, drawWordmark, loadBrand, wordmark } from "./brand.js";
 import { Backdrop, EDGE, PHOTO_GLSL, SUN } from "./backdrop.js";
 import { Dust } from "./dust.js";
 import { Grass, trees } from "./plants.js";
@@ -131,19 +132,21 @@ function helipad(rand, anisotropy) {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 512;
   const c = canvas.getContext("2d");
-  c.fillStyle = "#2f5d3a";
+  c.fillStyle = "#2b3238";
   c.fillRect(0, 0, 512, 512);
   c.strokeStyle = "#f3f4ef";
   c.lineWidth = 14;
   c.strokeRect(14, 14, 484, 484);
+  c.strokeStyle = BLUE;
   c.beginPath();
-  c.arc(256, 256, 190, 0, 2 * Math.PI);
+  c.arc(256, 244, 180, 0, 2 * Math.PI);
   c.stroke();
   c.fillStyle = "#f3f4ef";
   c.font = "bold 230px sans-serif";
   c.textAlign = "center";
   c.textBaseline = "middle";
-  c.fillText("H", 256, 268);
+  c.fillText("H", 256, 256);
+  drawWordmark(c, wordmark.colours, 256, 460, 330);
   for (let i = 0; i < 9000; i++) {                 // used outdoors: dust and scuffs
     c.fillStyle = `rgba(${rand() < 0.5 ? "20,24,18" : "190,185,165"},${rand() * 0.16})`;
     c.fillRect(rand() * 512, rand() * 512, 1 + rand() * 3, 1 + rand() * 2);
@@ -200,6 +203,26 @@ function streaks(rand, base, count, spread, gaps = 0) {
 }
 
 // Things of a known size, mostly across the runway where the pilot looks.
+// A printed sheet with the logo on it, its lower edge at y, facing along +X turned by `turn`.
+function banner(group, [width, height], [x, y, z], turn) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1024;
+  canvas.height = Math.round(1024 * height / width);
+  const c = canvas.getContext("2d");
+  c.fillStyle = GRAPHITE;
+  c.fillRect(0, 0, canvas.width, canvas.height);
+  c.fillStyle = BLUE;
+  c.fillRect(0, canvas.height * 0.93, canvas.width, canvas.height * 0.07);
+  drawWordmark(c, wordmark.colours, 512, canvas.height * 0.48, Math.min(900, canvas.height * 0.62 * 8.88));
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 8;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height).rotateY(Math.PI / 2), new THREE.MeshLambertMaterial({ map }));
+  mesh.position.set(x, y + height / 2, z);
+  mesh.rotation.y = turn;
+  group.add(mesh);
+}
+
 function objects(rand, { hut, fence, tables, bale, bales }) {
   const group = new THREE.Group();
   const paint = (map) => new THREE.MeshLambertMaterial({ map });
@@ -235,6 +258,8 @@ function objects(rand, { hut, fence, tables, bale, bales }) {
   const front = x - hut.width / 2 - 0.02;
   box(group, dark, [0.06, 2.0, 0.95], [front, 1.0, z + 3]);
   for (const along of [0.5, 3]) box(group, dark, [0.06, 0.9, 1.3], [front, 1.55, z - along]);
+  banner(group, [4.2, 0.46], [front - 0.03, 2.03, z - 1.6], Math.PI);
+  for (const along of [22.5, 62.5, 102.5]) banner(group, [6.4, 0.85], [fence.right + 0.08, 0.2, -along], 0);
   for (const [along, right] of tables.at) {         // tables with their benches
     const { width, length, height, bench } = tables;
     box(group, wood, [width, 0.06, length], [right, height - 0.03, -along]);
@@ -294,7 +319,7 @@ export class Field {
     const loader = new THREE.TextureLoader();
     const names = ["sky.jpg", "horizon.jpg", "meadow.jpg", "lawn.jpg", "asphalt.jpg", "trees.webp"];
     const [layout, sky, horizon, meadow, lawn, asphalt, atlas] = await Promise.all([
-      fetch("field.json").then((answer) => answer.json()), ...names.map((name) => loader.loadAsync(`assets/${name}`))]);
+      loadBrand().then(() => fetch("field.json")).then((answer) => answer.json()), ...names.map((name) => loader.loadAsync(`assets/${name}`))]);
     for (const texture of [sky, horizon, meadow, lawn, asphalt, atlas]) texture.colorSpace = THREE.SRGBColorSpace;
     for (const texture of [meadow, lawn, asphalt]) {
       texture.wrapS = texture.wrapT = THREE.RepeatWrapping;

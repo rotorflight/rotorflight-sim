@@ -94,7 +94,7 @@ export class Hud {
   }
 
   fatal(text) {
-    $("fatal").textContent = text;
+    $("fatal-text").textContent = text;
     $("fatal").hidden = false;
   }
 
@@ -141,7 +141,7 @@ export class Hud {
       c.moveTo(left + size / 2, 8); c.lineTo(left + size / 2, size - 8);
       c.moveTo(left + 8, size / 2); c.lineTo(left + size - 8, size / 2);
       c.stroke();
-      c.fillStyle = "#ffd21f";
+      c.fillStyle = "#3fb0ff";
       c.beginPath();
       c.arc(left + size / 2 + x * r, size / 2 - y * r, 9, 0, 2 * Math.PI);
       c.fill();

@@ -41,8 +41,10 @@ CONTENT_TYPES = {
     '.json': 'application/json; charset=utf-8',
     '.svg': 'image/svg+xml',
     '.jpg': 'image/jpeg',
+    '.png': 'image/png',
     '.webp': 'image/webp',
     '.glb': 'model/gltf-binary',
+    '.woff2': 'font/woff2',
 }
 
 AXES = ('roll', 'pitch', 'yaw', 'coll')

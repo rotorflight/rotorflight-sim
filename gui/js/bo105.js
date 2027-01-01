@@ -5,6 +5,7 @@
 // Lengths at 1:6.15 (rotor radius 0.8 m), in the airframe's axes: x forward of the main shaft,
 // y right, z up from the ground. Shapes are given as seen from the side, (x, z).
 import * as THREE from "three";
+import { drawWordmark, wordmark } from "./brand.js";
 import { V, box, canvasTexture, cylinder, loft, plate, tube } from "./shapes.js";
 
 const TAU = 2 * Math.PI;
@@ -144,7 +145,12 @@ function podPaint(skin, [main, right, left]) {
     const [, top] = skin.spot(0.235, 0.36);
     c.fillRect(w * 0.4965, top * h, w * 0.007, h);
     for (const [u, turn] of [[skin.spot(0.02, 0.173)[0], 1], [1 - skin.spot(0.02, 0.173)[0], -1]]) {
-      lettering(c, "ROTORFLIGHT", u * w, skin.spot(0.075, 0.173)[1] * h, turn, 62, "#ffffff", 1.35);
+      c.save();
+      c.translate(u * w, skin.spot(0.075, 0.173)[1] * h);
+      c.rotate(turn * Math.PI / 2);
+      c.scale(1.35, 1);
+      drawWordmark(c, wordmark.white, 0, 0, 470);
+      c.restore();
     }
   });
 }

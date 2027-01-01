@@ -4,7 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Rotorflight Simulator</title>
-  <link rel="icon" href="icon.svg">
+  <meta name="theme-color" content="#121517">
+  <link rel="icon" type="image/png" sizes="192x192" href="brand/favicon-192.png">
+  <link rel="icon" type="image/png" sizes="512x512" href="brand/favicon-512.png">
   <link rel="stylesheet" href="style.css">
   <script type="importmap">
     { "imports": { "three": "./vendor/three/three.module.js" } }
@@ -12,12 +14,13 @@
   <script type="module" src="js/main.js"></script>
 </head>
 <body>
+  <img id="splash" src="brand/logo.svg" alt="">
   <canvas id="view" aria-label="Flying field"></canvas>
 
   <div id="hud">
     <div id="top">
     <div id="status" class="panel" role="status">
-      <span id="dot"></span><span id="status-text">Connecting to the simulator…</span>
+      <img id="logo" src="brand/logo.svg" alt="Rotorflight"><span id="dot"></span><span id="status-text">Connecting to the simulator…</span>
     </div>
 
     <div id="controls" class="panel">
@@ -132,6 +135,6 @@
     <p id="keyboard-help" class="hint">Keyboard: collective <kbd>W</kbd><kbd>S</kbd>, yaw <kbd>A</kbd><kbd>D</kbd>, cyclic with the arrows, switches <kbd>1</kbd>–<kbd>5</kbd>, rescue <kbd>Space</kbd>.</p>
   </section>
 
-  <div id="fatal" hidden></div>
+  <div id="fatal" hidden><img src="brand/logo.svg" alt="Rotorflight"><p id="fatal-text"></p></div>
 </body>
 </html>

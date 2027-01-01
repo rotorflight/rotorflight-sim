@@ -15,6 +15,7 @@
 // ground, m) to three.js: right = +x, up = +y, forward = -z.
 import * as THREE from "three";
 import { buildBo105 } from "./bo105.js";
+import { drawWordmark, wordmark } from "./brand.js";
 import { wearModel } from "./models.js";
 import { RotorDisk, hubBlur } from "./rotor.js";
 import { Link, V, blade, box, canvasTexture, cylinder, gear, loft, mergeParts, mesh, plate, ring, tube } from "./shapes.js";
@@ -375,7 +376,7 @@ export class FblHeli {
     const top = label(512, 320, (c, w, h) => {
       c.fillStyle = "#121418";
       c.fillRect(0, 0, w, h);
-      text(c, "ROTORFLIGHT", w / 2, h * 0.36, 66, "#ffffff");
+      drawWordmark(c, wordmark.colours, w / 2, h * 0.36, w * 0.88);
       text(c, "FBL", w / 2, h * 0.68, 84, YELLOW);
     });
     top.map.center.set(0.5, 0.5);
@@ -742,7 +743,7 @@ export class FblHeli {
         c.translate(w * u, h * 0.22);
         c.rotate(-turn * Math.PI / 2);
         c.scale(0.5, 1.5);
-        text(c, "ROTORFLIGHT", 0, 0, 84, "#ffffff");
+        drawWordmark(c, wordmark.white, 0, 0, 640);
         c.restore();
       }
     });
