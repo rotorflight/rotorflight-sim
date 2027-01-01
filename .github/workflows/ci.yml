@@ -26,10 +26,6 @@ env:
   # The lockstep SITL (rotorflight/rotorflight-firmware#596) is in firmware master
   FIRMWARE_REPO: ${{ inputs.firmware_repo || 'rotorflight/rotorflight-firmware' }}
   FIRMWARE_REF: ${{ inputs.firmware_ref || 'master' }}
-  # The profile gain blend (gov_profile_blend) is rotorflight/rotorflight-firmware#591 (on
-  # firmware master), merged in for the profile-switch job; drop the merge once it is merged.
-  BLEND_REPO: NightHawk32/rotorflight-firmware
-  BLEND_REF: feature/profile-gain-blend
 
 jobs:
 
@@ -221,14 +217,6 @@ jobs:
         repository: ${{ env.FIRMWARE_REPO }}
         ref: ${{ env.FIRMWARE_REF }}
         path: firmware
-        fetch-depth: 0
-
-    - name: Merge the profile gain blend
-      working-directory: firmware
-      run: |
-        git fetch https://github.com/${{ env.BLEND_REPO }}.git ${{ env.BLEND_REF }}
-        git -c user.name=ci -c user.email=ci@localhost merge --no-edit FETCH_HEAD
-        git log -2 --format='firmware %H %s'
 
     - name: Build SITL
       working-directory: firmware
