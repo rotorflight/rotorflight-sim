@@ -42,6 +42,7 @@ CONTENT_TYPES = {
     '.svg': 'image/svg+xml',
     '.jpg': 'image/jpeg',
     '.webp': 'image/webp',
+    '.glb': 'model/gltf-binary',
 }
 
 AXES = ('roll', 'pitch', 'yaw', 'coll')

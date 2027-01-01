@@ -13,3 +13,12 @@ no conditions), cut and adjusted for this page.
 
 Another photo needs its own place of the sun in `../js/backdrop.js` (`SUN_PHOTO_DEG` and the
 height of 62.2 deg), and tree pictures lit from there.
+
+# Models of the helis
+
+`helis/<name>.glb`, drawn by an airframe with `"model": "<name>"` in its `shape` (`../js/models.js`).
+Only the body is in them: the mechanics, both rotors and everything that moves come from `../js/fbl.js`.
+
+| File | What | Source |
+|---|---|---|
+| `helis/bo105_200.glb` | the Bo 105 (200) as an air rescue heli; the markings are a texture of their own | contributed by its author for this simulator, under this repository's [licence](../../LICENSE). Its rotors were cut off, one half mirrored, the materials and markings made new, 5 million triangles reduced to 50,000 with the detail in a normal map |
