@@ -15,6 +15,8 @@ library is used.
 | `heli_bridge.py` | starts the SITL, configures it over the CLI, runs the lockstep loop, flies a scripted flight or replays recorded sticks |
 | `swash.py` | inverse swash mixing: servo pulses back to roll/pitch/collective, from the servo and mixer configuration read over MSP, so the model feels servo travel, speed limits and the cyclic ring |
 | `esc.py` | HobbyWing V4 telemetry from the model on UART3 (`--esc hw4`) |
+| `gnss.py` | a GPS receiver on the heli: real satellite orbits, signals at its antenna with the ground's reflections, position, u-blox protocol on UART4 (`--gps`) |
+| `gnss_orbits.py` | updates `gnss_orbits.json`, the orbits of the GPS, Galileo, BeiDou and GLONASS satellites, from CelesTrak |
 | `sensors.py` | gyro and accelerometer errors: chip noise (`--gyro-chip`) and rotor-locked vibration (`--vibration`), from the fits in `../fitting/sensors/` and `../fitting/helis/` |
 | `wind.py` | steady wind and Dryden turbulence as the air velocity (`--wind`, `--gust`) |
 | `servos.py` | servo speed, deadband and lag between the pulses and the swash (`--servos`) |
@@ -249,6 +251,9 @@ opens `http://127.0.0.1:5780/`.
 - **Trees, the hut, the fence, tables, bales and the windsock's pole** are solid. A turning main or
   tail rotor in one of them is a crash, and so is flying the body into it faster than 2 m/s, or
   landing on it faster than 4 m/s. Slower, the skids stand on what they touch: on a table or the hut's roof.
+- **GPS** (`G`) shows the satellites over the field and what the heli's receiver makes of them. After
+  a cold start of about half a minute the firmware has its fix; the Configurator's GPS tab and the
+  radio's telemetry show it as from a real one. See [GPS](#gps).
 - The keyboard: `W`/`S` collective, `A`/`D` yaw, arrows cyclic, `1` arm, `2` motor, `3` throttle
   hold (autorotation), `4` acro/angle, `5` auto-arm, `Space` rescue, `R` reset, `V` view (pilot, chase,
   inspect: drag and wheel), `K` canopy.
@@ -289,6 +294,44 @@ More about them:
   the same to the last bit.
 
 `tests/fly_check.py <rotorflight_SITL.elf>` flies it end to end, without a browser.
+
+### GPS
+
+`gnss.py` simulates the sky and the receiver, not a position with noise on it:
+
+1. **Orbits.** Every usable GPS, Galileo, BeiDou and GLONASS satellite (120) on its real orbit, at the
+   computer's date and time, over the field (`--location LAT,LON,HEIGHT`; the default is the
+   Wasserkuppe, the runway points north). Within 0.1 deg of SGP4 in the sky, and still about 1 deg
+   when the elements are a month old. `python heli/gnss_orbits.py` fetches new ones; the simulator
+   itself never goes online for them.
+2. **Signals.** A patch antenna on the tail boom, made to look up. It hears less to the sides and
+   little behind, where the heli itself is in the way. Trees and the hut weaken or block a satellite,
+   the blades chop it.
+3. **The ground.** Each satellite is also heard from below, mirrored in the grass, later by the longer
+   way. Reflection turns the circular polarisation round (Fresnel's equations for both), so the
+   antenna hardly hears it, upright. **Inverted it is the other way round:** the antenna looks at the
+   ground, the satellites come through its back, and a reflection is as strong as the signal itself or
+   stronger. Signals fade against each other, satellites drop out, and where the reflection wins, range
+   and Doppler follow it: hovering inverted at 15 m the height reads up to some 15 m too low, and in
+   climbs the speed is wrong by metres per second. Flips and rolls are short enough to get through. Upright
+   again it takes seconds to recover.
+4. **Position.** Ranges with the errors of a single-frequency receiver (orbit, clock, ionosphere,
+   troposphere, multipath, noise), then weighted least squares: the geometry makes DOP, accuracy and
+   the wandering of the position. A cold start searches for the satellites and waits for their
+   ephemerides, in the order their messages send them.
+5. **Protocol.** The firmware's own u-blox driver sets the receiver up and reads it, over UART4
+   (TCP 5764): NAV-PVT, NAV-SAT and the rest. A firmware whose SITL ends when a driver changes the baud
+   rate (without `tcpSetBaudRate` in `drivers/serial_tcp.c`) gets position, speed and satellite count by
+   `MSP_SET_RAW_GPS` instead; `fly.py` finds out which at the first start.
+
+`fly.py --gps GPS,GLO` has a receiver for these systems only, `--gps off` none. `heli_bridge.py --gps`
+flies its tests with one, under the same sky every time, and with `--check` compares what the firmware
+reports with where the model was.
+
+What to know: antenna pattern, losses in the heli and the tracking limits are typical values, not
+measured on a heli. In real logs the upright satellite counts fit, and foam planes keep their
+satellites for some seconds upside down; no log of a long inverted flight with a heli was at hand. The ground
+is flat and its grass the same everywhere. Interference from ESC and radio, jamming and SBAS are left out.
 
 ### Replay cases
 

@@ -32,6 +32,7 @@ from heli_model import MODELS, euler, body_to_earth, load_model, resolve, traine
 from configs import load_dump         # noqa: E402
 import csv                            # noqa: E402
 from swash import Swash               # noqa: E402
+import gnss                           # noqa: E402
 from esc import Blh32Esc, Hw4Esc      # noqa: E402
 from sensors import Sensors, available as sensors_available   # noqa: E402
 from wind import Wind                 # noqa: E402
@@ -54,6 +55,7 @@ MSP_ACC_CALIBRATION = 205
 MSP_MOTOR_TELEMETRY = 139
 MSP_STATUS = 101
 MSP_RAW_IMU = 102
+MSP_RAW_GPS = 106
 MSP_DEBUG = 254       # the firmware's eight debug[] values (int32), of its debug_mode
 ARMING_FLAG_NAMES = [
     "NOGYRO", "FAILSAFE", "RXLOSS", "BADRX", "BOXFAILSAFE", "GOVERNOR", "RPM_SIGNAL",
@@ -534,6 +536,9 @@ def main():
                     help='a recorded flight with its reference (heli/replays/<case>: case.json, '
                          'sticks.csv, tune.txt): sets --model, --governor, --hold-alt, --replay and '
                          '--cli-file; with --check, judged against the real flight')
+    ap.add_argument('--gps', nargs='?', const='GPS,GAL,BDS,GLO', metavar='SYSTEMS',
+                    help='a GPS receiver on UART4 (TCP 5764), with simulated satellites of these systems (gnss.py; '
+                         'default all: %(const)s). The same sky every time. With --check, what the firmware makes of it is judged too')
     a = ap.parse_args()
     case = None
     if a.replay_case:
@@ -577,6 +582,13 @@ def main():
         if not 1 <= len(v) <= 2 or (len(v) == 2 and v[1] <= v[0]):
             ap.error('--profile-switch: T_ON[,T_OFF] in s with T_OFF > T_ON, not %r' % a.profile_switch)
         switch = (v[0], v[1] if len(v) > 1 else float('inf'))
+    gps = None
+    if a.gps:
+        try:
+            gps = gnss.Receiver(utc=gnss.snapshot_time(), systems=gnss.parse_systems(a.gps), seed=a.sensor_seed, hot=True)
+        except ValueError as e:
+            ap.error('--gps: %s' % e)
+        gps.mount(heli)
     ws, wd = (float(x) for x in a.wind.split(','))
     wind = Wind(ws, wd, a.gust)
     slope = None
@@ -645,6 +657,8 @@ def main():
     if a.governor:
         commands += ['feature GOVERNOR', 'set gov_mode = ELECTRIC',
                      'set gov_headspeed = %d' % a.governor]
+    if gps:
+        commands += gnss.firmware_commands()
     if a.esc != 'none':
         commands += ['feature ESC_SENSOR', 'serial 2 1024 115200 57600 0 115200',
                      'set esc_sensor_protocol = %s' % {'hw4': 'HOBBYWINGV4', 'blheli32': 'BLHELI32'}[a.esc]]
@@ -658,6 +672,21 @@ def main():
     for ln in bad[:20]:
         print('   ', ln.strip())
     proc.wait(15); log.close()
+    if gps:
+        proc, log = start_sitl(elf, rundir, 'gps', False)
+        wait_for(os.path.join(rundir, 'gps.log'), 'bind port %d for UART1\n' % uart_port(1), 15)
+        provider = gnss.provider_for(uart_port(4))
+        print('GPS: the firmware takes', provider)
+        if provider != 'UBLOX':
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait(15); log.close()
+            proc, log = start_sitl(elf, rundir, 'config2', False)
+            wait_for(os.path.join(rundir, 'config2.log'), 'bind port %d for UART1\n' % uart_port(1), 15)
+            cli(uart_port(1), gnss.firmware_commands(provider) + ['save'])
+        else:
+            proc.terminate()
+        proc.wait(15); log.close()
 
     out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     out.bind(('127.0.0.1', OUTPUT_PORT)); out.settimeout(0.05)
@@ -678,6 +707,10 @@ def main():
             esc_sock.setblocking(False)
             esc = {'hw4': Hw4Esc, 'blheli32': Blh32Esc}[a.esc](esc_sock)
         esc_every = int(0.02 / DT)
+        gps_sock, gps_model = None, []     # MSP_RAW_GPS: what the model did when it was asked
+        if gps and provider != 'MSP':
+            gps_sock = socket.create_connection(('127.0.0.1', uart_port(4)), timeout=3)
+            gps_sock.setblocking(False)
         msp_rx = b''
         at30 = (0.0, 0.0, 0.0)
         imu_probe = {int(float(x) / DT) for x in os.environ.get('IMU_AT', '').split(',') if x}
@@ -770,6 +803,14 @@ def main():
                     replay_resets += 1
             else:
                 heli.step(DT, *ctrl)
+            if gps and n % int(0.01 / DT) == 0:
+                if gps_sock:
+                    gps.exchange(gps_sock, t, heli)
+                else:
+                    gps.exchange_msp(lambda cmd, payload: msp.send(msp_frame(cmd, payload)), t, heli)
+                if n % int(0.2 / DT) == 0:
+                    msp.send(msp_frame(MSP_RAW_GPS))
+                    gps_model.append((t, tuple(heli.pos), math.hypot(*heli.vel[:2]), -body_to_earth(heli.q, (0.0, 0.0, -1.0))[2]))
             if esc and n % esc_every == 0:
                 esc.send(esc_every * DT, ctrl[0], heli.motor_rpm * heli.motor_poles / 2, heli.vbat, heli.ibat)
             pressure = 101325.0 * (1 - 2.25577e-5 * heli.altitude) ** 5.25588
@@ -823,6 +864,7 @@ def main():
             print('replay: set upright after %d tilted touchdowns' % replay_resets)
         if frozen >= 5.0:
             print('WARNING: FC outputs unchanged for %.1f s with the motor running - the SITL stalled?' % frozen)
+        gps_fw = []
         i = -1
         while True:
             i = msp_rx.find(b'$M>', i + 1)
@@ -843,6 +885,8 @@ def main():
                 if int(round(tm / DT)) not in vib_probe:
                     print('MSP_RAW_IMU at %.1f s: firmware gyro %+.1f %+.1f %+.1f deg/s, model p q r %+.1f %+.1f %+.1f'
                           % (tm, gx, gy, gz, mp, mq, mr))
+            if cmd == MSP_RAW_GPS and size >= 16 and len(msp_rx) >= i + 5 + size:
+                gps_fw.append(struct.unpack_from('<2B2i4H', msp_rx, i + 5))
             if cmd == MSP_DEBUG and size == 32 and len(msp_rx) >= i + 5 + size:
                 debug_v.append(struct.unpack_from('<8i', msp_rx, i + 5))
             if cmd == MSP_MOTOR_TELEMETRY and len(msp_rx) >= i + 5 + size:
@@ -921,16 +965,17 @@ def main():
                   % (*(math.sqrt(sum(r[4 + i] ** 2 for r in fw) / len(fw)) for i in range(3)),
                      *(math.sqrt(sum(r[1 + i] ** 2 for r in fw) / len(fw)) for i in range(3))))
     if a.check:
+        gps_ok = check_gps(gps, gps_model, gps_fw) if gps else True
         if isinstance(pilot, AutoPilot):
-            sys.exit(0 if check_autorotation(rows, timeouts, steps, pilot, heli) else 1)
+            sys.exit(0 if check_autorotation(rows, timeouts, steps, pilot, heli) and gps_ok else 1)
         if pilot:
-            sys.exit(0 if check_rescue(rows, timeouts, steps, pilot) else 1)
+            sys.exit(0 if check_rescue(rows, timeouts, steps, pilot) and gps_ok else 1)
         if sticks:
             if not case:
                 sys.exit('--check with a replay needs --replay-case (the reference to judge against)')
-            sys.exit(0 if check_replay(rows, timeouts, steps, replay_resets, case, heli.tail_motor) else 1)
+            sys.exit(0 if check_replay(rows, timeouts, steps, replay_resets, case, heli.tail_motor) and gps_ok else 1)
         sys.exit(0 if check_flight(rows, timeouts, steps, a.governor, vib_rms,
-                                   slope and (slope[0], heli), switch and (switch[0], wag, coll_sw)) else 1)
+                                   slope and (slope[0], heli), switch and (switch[0], wag, coll_sw)) and gps_ok else 1)
 
 
 def check_replay(rows, timeouts, steps, resets, case, tail_motor=False):
@@ -1012,6 +1057,41 @@ def tail_wag(samples):
     zc = [i for i in range(lo, hi) if hp[i] * hp[i + 1] < 0]
     f = (len(zc) - 1) / 2 / (t[h + zc[-1]] - t[h + zc[0]]) if len(zc) > 2 else 0.0
     return abs(hp[i_max]), f
+
+
+def check_gps(gps, model, firmware):
+    """What the firmware reports over MSP against where the model was, upright and inverted.
+    model: (t, position, ground speed, upward share of the rotor axis) at each request."""
+    print('GPS: %d replies to %d requests' % (len(firmware), len(model)))
+    first, upright, inverted, turned = None, [], [], -math.inf
+    for (t, pos, speed, up), (fix, sats, lat, lon, _, v, _, _) in zip(model, firmware):
+        if fix and first is None:
+            first = t
+        if first is None or t < first + 2.0:
+            continue
+        north, east, _ = gps.field.local(gnss.ecef(math.radians(lat * 1e-7), math.radians(lon * 1e-7), gnss.PLACE[2] + gnss.GEOID))
+        row = fix, sats, math.hypot(north - pos[0], east - pos[1]), abs(v / 100 - speed)
+        if up < 0.3:
+            turned = t
+            inverted.append(row)
+        elif t > turned + 10.0:                  # by then it has all its satellites back
+            upright.append(row)
+    for name, rows in (('upright', upright), ('inverted', inverted)):
+        if rows:
+            print('  %s: %d samples, fix in %.0f %%, %d..%d satellites, position off by %.1f m at most, speed by %.1f m/s' % (
+                name, len(rows), 100 * sum(r[0] > 0 for r in rows) / len(rows), min(r[1] for r in rows), max(r[1] for r in rows),
+                max(r[2] for r in rows), max(r[3] for r in rows)))
+    bad = []
+    if len(firmware) < 0.9 * len(model):
+        bad.append('replies missing')
+    if first is None or first > 15.0:
+        bad.append('first fix at %s s, not within 15 s' % first)
+    if not upright or not all(r[0] for r in upright):
+        bad.append('no steady fix while upright')
+    elif min(r[1] for r in upright) < 12 or max(r[2] for r in upright) > 8.0 or max(r[3] for r in upright) > 2.0:
+        bad.append('upright: at least 12 satellites, 8 m and 2 m/s are asked for')
+    print('GPS CHECK %s' % ('FAILED: ' + '; '.join(bad) if bad else 'passed'))
+    return not bad
 
 
 def check_flight(rows, timeouts, steps, governor, vib_rms=None, slope=None, switch=None):

@@ -99,6 +99,9 @@ jobs:
     - name: Rescue check
       run: python3 heli/heli_bridge.py firmware/obj/main/rotorflight_SITL.elf --rescue --check
 
+    - name: GPS check, upright and inverted (simulated satellites)
+      run: python3 heli/heli_bridge.py firmware/obj/main/rotorflight_SITL.elf --governor 2100 --rescue --gps --check
+
     - name: Hover check, 700 class (OMP M7R preset, governor)
       run: python3 heli/heli_bridge.py firmware/obj/main/rotorflight_SITL.elf --model m7r --seconds 34 --governor 1800 --check
 

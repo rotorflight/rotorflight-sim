@@ -61,7 +61,7 @@ button:hover { background: rgb(255 255 255 / 20%); }
 button:focus-visible { outline: 2px solid var(--light); outline-offset: 1px; }
 button[aria-pressed="true"] { background: var(--on); }
 /* The Configurator's icons, in the colour of the text. The heli's picture has a wide margin. */
-:is(#helis, #bench, #radio, #arm, #motor, #hold, #acro, #rescue)::before {
+:is(#helis, #bench, #radio, #gps, #arm, #motor, #hold, #acro, #rescue)::before {
   content: ""; display: inline-block; width: 18px; height: 18px; margin: -3px 5px -3px -2px; vertical-align: middle;
   background: currentColor; mask: var(--icon) center / contain no-repeat;
 }
@@ -69,6 +69,7 @@ button[aria-pressed="true"] { background: var(--on); }
 #helis::before { width: 26px; mask-size: 64px; }
 #bench { --icon: url("brand/icons/config.svg"); }
 #radio { --icon: url("brand/icons/rx.svg"); }
+#gps { --icon: url("brand/icons/gps.svg"); }
 #arm { --icon: url("brand/icons/armed.svg"); }
 #motor { --icon: url("brand/icons/motor.svg"); }
 #hold { --icon: url("brand/icons/governor.svg"); }
@@ -136,6 +137,35 @@ input[type="range"] { padding: 0; width: 110px; vertical-align: middle; accent-c
 .helis .size { font-size: 26px; font-weight: 600; line-height: 1.1; }
 .helis .about { color: var(--dim); font-size: 13px; }
 .helis button[aria-pressed="true"] .about { color: #e4f2fc; }
+
+/* Beside the heli, not over it: to be watched in flight */
+.dialog.side { top: 62px; left: auto; right: 12px; transform: none; width: min(350px, calc(100vw - 24px)); max-height: calc(100vh - 226px); padding: 8px 14px; background: var(--panel); }   /* above the sticks */
+.side p { margin: 4px 0; }
+.side dl { display: grid; grid-template-columns: auto 1fr; gap: 0 12px; margin: 4px 0; }
+.side dt { color: var(--dim); }
+.side dd { margin: 0; font-variant-numeric: tabular-nums; }
+.side svg { display: block; width: 100%; }
+#gps-sky { height: 226px; }
+#gps-fix[data-state="wait"] { color: var(--signal); }
+#gps-sat { min-height: 2.8em; font-size: 12px; }
+#gps-legend { font-size: 12px; }
+.side svg text { fill: var(--dim); font-size: 11px; text-anchor: middle; }
+.side svg .scale, .side svg .name { text-anchor: start; }
+.ring { fill: none; stroke: var(--line); }
+.ring.mask { stroke-dasharray: 2 4; }
+.sat { cursor: pointer; }
+.sat text { font-size: 8.5px; pointer-events: none; }
+.side svg .sat.used > text { fill: var(--text); }
+#gps-bars .sat text { font-size: 12px; }
+.sat .hit { fill: transparent !important; stroke: none !important; }
+.sat.used :is(circle, rect) { fill: var(--on); stroke: var(--light); }
+.sat.locked :is(circle, rect) { fill: var(--graphite); stroke: var(--light); }
+.sat.seen circle { fill: none; stroke: var(--dim); stroke-opacity: 0.5; stroke-dasharray: 2 2; }
+.sat.picked :is(circle, rect) { stroke: var(--text); stroke-width: 2; }
+#gps-legend i { display: inline-block; width: 11px; height: 11px; margin: 0 4px 0 8px; border: 1px solid var(--light); border-radius: 50%; vertical-align: -1px; }
+#gps-legend i:first-child { margin-left: 0; }
+#gps-legend .used { background: var(--on); }
+#gps-legend .seen { border: 1px dashed var(--dim); }
 
 .options { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin: 12px 0; }
 #device { max-width: 300px; }

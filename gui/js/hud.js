@@ -15,7 +15,7 @@ const BLOCKERS = {
 
 export class Hud {
   constructor() {
-    this.values = Object.fromEntries(["speed", "height", "distance", "climb", "rpm", "throttle", "collective", "battery", "current", "load", "wind"]
+    this.values = Object.fromEntries(["speed", "height", "distance", "climb", "rpm", "throttle", "collective", "battery", "current", "load", "wind", "gps"]
       .map((name) => [name, $(`v-${name}`)]));
     this.horizon = $("horizon").getContext("2d");
     this.sticks = $("sticks").getContext("2d");
@@ -24,7 +24,7 @@ export class Hud {
 
   describe(config) {
     this.config = config;
-    $("heli-name").textContent = config.name;
+    $("gps").hidden = !config.gps;
     this.setButton("helis", { label: `Heli: ${config.name}` });
     this.hint = config.pypy ? "" : ". It runs twice as fast with PyPy, see heli/README.md";
   }
@@ -117,6 +117,9 @@ export class Hud {
     v.battery.classList.toggle("low", state.soc < 0.2);
     v.current.textContent = state.amps.toFixed(0);
     v.wind.textContent = Math.hypot(...state.wind).toFixed(1);
+    v.gps.textContent = state.gps ? state.gps[1] : "off";
+    $("v-fix").textContent = state.gps ? `sats, ${state.gps[0] ? "fix" : "no fix"}` : "";
+    v.gps.classList.toggle("low", Boolean(state.gps && !state.gps[0]));
     for (const { level, button } of this.wind) button.setAttribute("aria-pressed", String(level === state.windLevel));
     const { arm, motor, acro, rescue, auto } = input.switches;
     this.setButton("arm", { pressed: Boolean(arm) });

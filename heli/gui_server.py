@@ -2,6 +2,7 @@
 
   GET  /            the page (static files from gui/)
   GET  /config      what does not change during a flight (heli, pilot, wind levels)
+  GET  /sky         the GPS receiver's satellites and its fix
   GET  /stream      Server-Sent Events, one JSON state per published step
   GET  /rc          WebSocket: the pilot's sticks and switches, browser -> simulator
   GET  /radio       WebSocket: a radio's dongle, both ways (radio_link.py)
@@ -147,6 +148,8 @@ class _Handler(LocalHandler):
         path = self.path.split('?', 1)[0]
         if path == '/config':
             return self._reply(200, json.dumps(self.gui.config).encode(), CONTENT_TYPES['.json'])
+        if path == '/sky':
+            return self._reply(200, json.dumps(self.gui.sky()).encode(), CONTENT_TYPES['.json'])
         if path == '/stream':
             return self._stream()
         if path == '/rc':
@@ -287,6 +290,7 @@ class GuiServer:
         self._changed = threading.Condition()
         self._message = b''
         self._count = 0
+        self._sky, self._sky_asked, self._sky_made = None, -math.inf, -math.inf
         self._pilot_lock = threading.Lock()
         self._pilot = None              # the connection that has the sticks
         self._input = None              # (time, axes, switches)
@@ -315,6 +319,18 @@ class GuiServer:
             self._message = message
             self._count += 1
             self._changed.notify_all()
+
+    def sky(self):
+        """What a page that asks gets; None if there is nothing recent. Asking is what has it made."""
+        self._sky_asked = now = time.monotonic()
+        return self._sky if now - self._sky_made < 1.0 else None
+
+    def sky_wanted(self):
+        now = time.monotonic()
+        return now - self._sky_asked < 3.0 and now - self._sky_made > 0.25
+
+    def publish_sky(self, sky):
+        self._sky, self._sky_made = sky, time.monotonic()
 
     def wait_for_state(self, seen, timeout):
         """(count, message) once there is one newer than `seen`, else (seen, None)."""

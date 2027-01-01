@@ -27,6 +27,21 @@ def dot(a, b):
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
 
+def inside_all(planes, near=0.0, far=math.inf):
+    """Length of the ray's part between near and far that is behind all planes, each given as
+    (how fast the ray leaves it, how far in front of it the ray starts)."""
+    near = max(near, 0.0)
+    for speed, front in planes:
+        if abs(speed) < 1e-12:
+            if front > 0:
+                return 0.0
+        elif speed > 0:
+            far = min(far, -front / speed)
+        else:
+            near = max(near, -front / speed)
+    return max(0.0, far - near)
+
+
 class Prism:
     """A convex outline, [(right, up), ...] counter-clockwise as seen looking along the runway
     from its start with up to the top, drawn out along the runway."""
@@ -73,6 +88,11 @@ class Prism:
                 depth, into = d, (0.0, -nx, ny)
         return depth, into
 
+    def along(self, p, line):
+        """How many metres of the ray from p (a unit vector) lie inside."""
+        planes = [(line[1] * nx - line[2] * ny, (p[1] - x0) * nx + (-p[2] - y0) * ny) for x0, y0, _, _, _, nx, ny in self.edges]
+        return inside_all(planes + [(line[0], p[0] - self.end), (-line[0], self.start - p[0])])
+
 
 class Cylinder:
     """Around the line from a to b."""
@@ -111,6 +131,21 @@ class Cylinder:
             return depth, tuple(-x / r for x in off)
         sign = -1.0 if along > 0 else 1.0
         return end, tuple(sign * x for x in self.axis)
+
+    def along(self, p, line):
+        """How many metres of the ray from p (a unit vector) lie inside."""
+        at, off, _ = self.split(p)
+        slope = dot(line, self.axis)
+        across = [line[i] - slope * self.axis[i] for i in range(3)]
+        a, b, c = dot(across, across), dot(off, across), dot(off, off) - self.radius ** 2
+        if a < 1e-12:
+            near, far = (0.0, math.inf) if c < 0 else (0.0, 0.0)
+        else:
+            root = b * b - a * c
+            if root <= 0:
+                return 0.0
+            near, far = (-b - math.sqrt(root)) / a, (-b + math.sqrt(root)) / a
+        return inside_all([(slope, at - self.half), (-slope, -at - self.half)], near, far)
 
 
 def disk_hits(centre, normal, radius, solid):

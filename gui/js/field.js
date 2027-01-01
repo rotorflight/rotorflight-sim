@@ -202,7 +202,6 @@ function streaks(rand, base, count, spread, gaps = 0) {
   return texture;
 }
 
-// Things of a known size, mostly across the runway where the pilot looks.
 // A printed sheet with the logo on it, its lower edge at y, facing along +X turned by `turn`.
 function banner(group, [width, height], [x, y, z], turn) {
   const canvas = document.createElement("canvas");
@@ -223,6 +222,7 @@ function banner(group, [width, height], [x, y, z], turn) {
   group.add(mesh);
 }
 
+// Things of a known size, mostly across the runway where the pilot looks.
 function objects(rand, { hut, fence, tables, bale, bales }) {
   const group = new THREE.Group();
   const paint = (map) => new THREE.MeshLambertMaterial({ map });

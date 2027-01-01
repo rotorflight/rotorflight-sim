@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { Cameras } from "./cameras.js";
 import { FblHeli } from "./fbl.js";
 import { Field } from "./field.js";
+import { GpsPanel } from "./gps.js";
 import { Hud } from "./hud.js";
 import { Input } from "./input.js";
 import { SimLink } from "./link.js";
@@ -77,6 +78,7 @@ function bindControls(cameras, panels, flown) {
     radio: () => panels.toggle("radio"),
     helis: () => panels.toggle("helis"),
     bench: () => panels.toggle("bench"),
+    gps: () => { if (flown.config.gps) panels.toggle("gps"); },
     defaults: async () => {           // asks by its label: the second press does it
       const button = document.getElementById("defaults");
       if (button.dataset.sure) {
@@ -95,7 +97,7 @@ function bindControls(cameras, panels, flown) {
   };
   const keys = {
     1: "arm", 2: "motor", 3: "hold", 4: "acro", 5: "auto", r: "reset", p: "pause", v: "camera", k: "canopy", z: "zoom",
-    m: "sound", f: "fullscreen", c: "radio", h: "hide",
+    m: "sound", f: "fullscreen", c: "radio", g: "gps", h: "hide",
   };
 
   for (const [id, action] of Object.entries(actions)) {
@@ -181,9 +183,11 @@ async function main() {
   const cameras = new Cameras(canvas);
   const setup = new ControllerSetup(input);
   new RadioLink(input, (text) => hud.toast(text));
+  const gps = new GpsPanel();
   const panels = new Panels({
     helis: { panel: "heli-panel" },
     bench: { panel: "bench-panel", onClose: () => askAgain(document.getElementById("defaults")) },
+    gps: { panel: "gps-panel", onOpen: () => gps.open(), onClose: () => gps.close() },
     radio: { panel: "controller", onClose: () => setup.closed() },
   });
   const flown = { config: null, heli: null, canopy: true, loading: null, restore: null };
