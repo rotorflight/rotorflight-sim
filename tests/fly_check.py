@@ -6,7 +6,7 @@ browser does: page, state stream, commands, and the sticks over the WebSocket.
     python3 tests/fly_check.py <rotorflight_SITL.elf>
 
 Two simulators run side by side on their own SITL_INSTANCE ports (--instance, default 51
-and the ones after it), in real time, about a minute, and two more after them:
+and the ones after it), in real time, about a minute, and two more after them, then the last:
 
   flight   arm, spool up, lift off, hover, every stick's direction, pause without a pilot,
            a crash, the reset and arming again
@@ -17,6 +17,8 @@ and the ones after it), in real time, about a minute, and two more after them:
            does not where it must not
   radio    a radio's dongle (a stand-in for the hardware) gets telemetry as
            S.Port sensors and as CRSF, within its budget, and its scripts reach the firmware
+  hut      flies over the tables and into the club hut, which is a crash
+  gps      the GPS receiver: its first fix, then weak signals and a worse position while inverted
 """
 import argparse
 import base64
@@ -241,8 +243,8 @@ def configurator(check, page, web):
           and c.request('GET', '/master/assets/a.js')[0] == 200)
 
 
-def hover(page):
-    """Hovers at 6 m on the collective from now on: the pilot's eye and thumb. Until 'on' is False."""
+def hover(page, height=6.0):
+    """Hovers at this height on the collective from now on: the pilot's eye and thumb. Until 'on' is False."""
     hold = {'i': 0.0, 't': None, 'on': True}
 
     def altitude(s):
@@ -250,7 +252,7 @@ def hover(page):
             return
         dt = 0.0 if hold['t'] is None else min(0.1, max(0.0, s['t'] - hold['t']))
         hold['t'] = s['t']
-        err = max(-1.5, min(1.5, 6.0 - s['height']))
+        err = max(-1.5, min(1.5, height - s['height']))
         hold['i'] = max(0.0, min(0.9, hold['i'] + 0.10 * err * dt))
         page.axes[3] = max(-0.2, min(0.9, hold['i'] + 0.10 * err - 0.12 * s['vel'][2]))
     page.pilot = altitude
@@ -692,15 +694,131 @@ def radio(check, elf, instance, heli):
         sim.close()
 
 
+def hut(check, elf, instance, heli):
+    with open(os.path.join(ROOT, 'gui', 'field.json'), encoding='utf-8') as f:
+        place = json.load(f)['hut']
+    sim = Sim(elf, instance, '--heli', heli)
+    try:
+        page = sim.page
+        page.take_sticks()
+        if not check('the firmware is ready', page.wait(lambda s: s['fc'] == 'ok' and s['blockers'] == [], 45) is not None):
+            return print(sim.output())
+        page.sw[0] = 1
+        page.wait(lambda s: s['armed'], 3)
+        page.sw[1] = 2
+        target = json.loads(page.request('GET', '/config')[2])['rpm']
+        page.wait(lambda s: abs(s['rpm'] - target) < 0.03 * target, 30)
+        hover(page, 2.0)
+        check('hovers at 2 m', page.wait(lambda s: abs(s['height'] - 2.0) < 0.4 and abs(s['vel'][2]) < 0.3, 25) is not None,
+              '%.1f m' % page.state['height'])
+        climb, seen = page.pilot, []
+
+        def steer(s):
+            climb(s)
+            seen.append((s['pos'], s['crash']))
+            limit = lambda v, most: max(-most, min(most, v))
+            page.axes[0] = limit(0.15 * (limit(0.5 * (place['right'] - s['pos'][1]), 5.0) - s['vel'][1]), 0.35)
+            page.axes[1] = limit(0.15 * (limit(0.5 * (place['along'] - s['pos'][0]), 3.0) - s['vel'][0]), 0.35)
+        page.pilot = steer
+        s = page.wait(lambda s: s['crash'], 25)
+        check('the blades hit the hut', s is not None and s['crash'] == 'The blades hit the hut', str(s and s['crash']))
+        wall = place['right'] - place['width'] / 2
+        before = max((p[1] for p, crash in seen if not crash), default=0.0)
+        radius = json.loads(page.request('GET', '/config')[2])['radius']
+        check('at its wall', abs(before + radius - wall) < 0.3, '%.2f m off' % (wall - before - radius))
+        resets = page.state['resets']
+        page.wait(lambda s: s['resets'] > resets, 6)
+        check('the wreck stays outside', max(p[1] for p, _ in seen) < wall, '%.2f m' % (wall - max(p[1] for p, _ in seen)))
+        check('runs in real time', page.state['speed'] > 0.97, '%.2fx' % page.state['speed'])
+    finally:
+        sim.close()
+
+
+def turn_over(page, height, inverted):
+    """Rolls over in acro and hovers that way up from now on, or back again."""
+    page.sw[2] = 1
+    hold = {'i': 0.0, 't': None}
+    wrap = lambda a: (a + math.pi) % (2 * math.pi) - math.pi
+    limit = lambda v, most: max(-most, min(most, v))
+
+    def steer(s):
+        roll, pitch = s['att'][:2]
+        off = wrap((math.pi if inverted else 0.0) - roll)
+        page.axes[0] = limit(0.5 * off, 0.8)
+        up = math.cos(roll) * math.cos(pitch)
+        page.axes[1] = limit(0.5 * pitch * (1 if up > 0 else -1), 0.4)
+        dt = 0.0 if hold['t'] is None else min(0.1, max(0.0, s['t'] - hold['t']))
+        hold['t'] = s['t']
+        err = limit(height - s['height'], 2.0)
+        if abs(off) < 0.5:
+            hold['i'] = max(0.0, min(0.7, hold['i'] + 0.08 * err * dt))
+        page.axes[3] = limit((0.35 + hold['i'] + 0.08 * err - 0.12 * s['vel'][2]) * (up if abs(up) > 0.5 else 0.0), 0.9)
+    page.pilot = steer
+
+
+def gps(check, elf, instance, heli):
+    sim = Sim(elf, instance, '--heli', heli)
+    try:
+        page = sim.page
+        page.take_sticks()
+        sky = lambda: json.loads(page.request('GET', '/sky')[2])
+        if not check('the firmware is ready', page.wait(lambda s: s['fc'] == 'ok' and s['blockers'] == [], 45) is not None):
+            return print(sim.output())
+        check('a 3D fix within 50 s of a cold start', page.wait(lambda s: s['gps'][0], 50) is not None, '%.0f s' % page.state['t'])
+
+        def look(seconds):
+            """(satellites in use at least, mean dB-Hz, how far off at most) for some seconds"""
+            used, strength, off = [], [], []
+            end = time.time() + seconds
+            while time.time() < end:
+                d = sky()
+                if not d:
+                    time.sleep(0.1)
+                    continue
+                used.append(d['used'])
+                strength += [s[4] for s in d['sats'] if s[4]]
+                off.append(math.hypot(*d['error']) if d['error'] else 99.0)
+                time.sleep(0.3)
+            return min(used), sum(strength) / max(1, len(strength)), max(off)
+        page.sw[0] = 1
+        page.wait(lambda s: s['armed'], 3)
+        page.sw[1] = 2
+        target = json.loads(page.request('GET', '/config')[2])['rpm']
+        page.wait(lambda s: abs(s['rpm'] - target) < 0.03 * target, 30)
+        hover(page, 15.0)
+        if not check('hovers at 15 m', page.wait(lambda s: abs(s['height'] - 15.0) < 1.0 and abs(s['vel'][2]) < 0.5, 40) is not None,
+                     '%.1f m, %s' % (page.state['height'], page.state['crash'])):
+            return
+        upright = look(4)
+        check('upright: at least 20 satellites in use, less than 10 m off', upright[0] >= 20 and upright[2] < 10, '%d, %.0f dB-Hz, %.1f m' % upright)
+        turn_over(page, 15.0, True)
+        over = page.wait(lambda s: abs(s['att'][0]) > 2.9 and s['height'] > 5, 6)
+        check('inverted', over is not None and not page.state['crash'], str(page.state['crash']))
+        time.sleep(3)
+        inverted = look(10)
+        check('still flying inverted', abs(page.state['att'][0]) > 2.7 and not page.state['crash'], '%.1f m high' % page.state['height'])
+        check('inverted: the signals are at least 7 dB weaker', inverted[1] < upright[1] - 7, '%.0f dB-Hz' % inverted[1])
+        check('inverted: satellites drop out', inverted[0] < upright[0] - 2, '%d in use' % inverted[0])
+        check('inverted: the position gets worse', inverted[2] > upright[2], '%.1f m off' % inverted[2])
+        turn_over(page, 15.0, False)
+        page.wait(lambda s: abs(s['att'][0]) < 0.2, 6)
+        time.sleep(8)
+        again = look(2)
+        check('upright again: satellites and signals are back', again[0] >= upright[0] - 3 and again[1] > upright[1] - 1.5, '%d, %.0f dB-Hz, %.1f m' % again)
+        check('runs in real time', page.state['speed'] > 0.97, '%.2fx' % page.state['speed'])
+    finally:
+        sim.close()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('elf')
     ap.add_argument('--heli', default='fbl700')
     ap.add_argument('--instance', type=int, default=51)
-    ap.add_argument('--only', choices=('flight', 'server', 'again', 'radio'))
+    ap.add_argument('--only', choices=('flight', 'server', 'again', 'radio', 'hut', 'gps'))
     a = ap.parse_args()
     elf = os.path.abspath(a.elf)
-    jobs = [(n, f) for n, f in (('flight', flight), ('server', server), ('again', again), ('radio', radio)) if a.only in (None, n)]
+    jobs = [(n, f) for n, f in (('flight', flight), ('server', server), ('again', again), ('radio', radio), ('hut', hut), ('gps', gps)) if a.only in (None, n)]
     checks = []
 
     def run(name, f, instance):
@@ -711,7 +829,7 @@ def main():
         except Exception as e:
             c('no exception', False, '%s: %s' % (type(e).__name__, e))
     threads = [threading.Thread(target=run, args=(n, f, a.instance + i)) for i, (n, f) in enumerate(jobs)]
-    for together in (threads[:2], threads[2:]):
+    for together in (threads[:2], threads[2:4], threads[4:]):
         for t in together:
             t.start()
         for t in together:

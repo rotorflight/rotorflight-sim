@@ -1,6 +1,7 @@
 *.csv
 __pycache__/
 *.png
+!gui/brand/*.png
 *.bbl
 *.npy
 *.npz

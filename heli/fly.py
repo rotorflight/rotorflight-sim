@@ -8,7 +8,8 @@ flying field in the browser.
 Opens http://127.0.0.1:5780/ - the page shows the field and reads the sticks: a radio or
 gamepad on USB, or the keyboard. It changes to another heli and opens the Configurator
 (web_configurator.py; another one connects to tcp://127.0.0.1:5762). Through a wireless USB
-dongle the radio gets the heli's telemetry (radio_link.py). "Save and Reboot" works: the SITL is started again
+dongle the radio gets the heli's telemetry (radio_link.py). A GPS receiver flies along, with the
+satellites that are over the field right now (gnss.py). "Save and Reboot" works: the SITL is started again
 on the same configuration, which stays in the run directory (work/<heli>/) between flights.
 
 The physics and the lockstep are heli_bridge.py's: one model step per 250 us gyro cycle.
@@ -36,11 +37,13 @@ import time
 import webbrowser
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gnss                                                   # noqa: E402
 import heli_bridge as hb                                      # noqa: E402
 import radio_link                                             # noqa: E402
 from configs import load_dump                                 # noqa: E402
 from gui_server import DEFAULT_PORT, GuiServer                # noqa: E402
 from heli_model import body_to_earth, euler, load_model, resolve   # noqa: E402
+from obstacles import Collider, HARD_LANDING, Obstacles, read_field, solids_of   # noqa: E402
 from physical import read_airframe                        # noqa: E402
 from sensors import Sensors                                   # noqa: E402
 from servos import Servos, TYPES as SERVO_TYPES               # noqa: E402
@@ -64,7 +67,7 @@ AUTO_CRASH_TIME = 1.0         # the same with auto-arm: the pilot wants to fly a
 SPIN = 0.98                   # of the headspeed: how fast auto-arm keeps the rotor for the motor
 SPIN_TIME = 15.0              # s that takes at most
 NOT_AGAIN = ('heli', 'defaults', 'reboot')     # resets that auto-arm leaves to the pilot
-HARD_LANDING = 4.0            # m/s into the ground: a crash
+LOOK_EVERY = int(0.002 / DT)  # steps between two looks at the obstacles: 8 cm at 40 m/s
 AT_REST = (0.0, 0.0, 0.0, -0.3)      # the sticks of a heli on the ground
 
 REST = ((0.0, 0.0, 0.0), (0.0, 0.0, -9.80665), (1.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0))   # rates, specific force, attitude, velocity
@@ -214,6 +217,8 @@ class Firmware:
         self.proc = self.log = self.msp = self.swash = None
         self.radio = None                # CRSF UART, once a radio's telemetry was wanted
         self.radio_rate = None           # bytes/s of telemetry to set up at the next boot
+        self.gps = None                  # the GPS receiver's UART
+        self.with_gps = False            # whether there is one
         self.ready = False
         self.error = None
         self.boots = 0
@@ -228,7 +233,7 @@ class Firmware:
     def forget(self):
         """Back to the heli's original settings at the next boot. Only this tool's own marker
         and the SITL's store go: the blackbox flash stays."""
-        for name in ('configured', 'eeprom.bin', 'radio'):
+        for name in ('configured', 'eeprom.bin', 'radio', 'gps'):
             if os.path.exists(os.path.join(self.rundir, name)):
                 os.remove(os.path.join(self.rundir, name))
 
@@ -243,6 +248,8 @@ class Firmware:
             self.close()
             if not os.path.isfile(self.configured):
                 self._configure()
+            if self.with_gps and not self.gps_configured:
+                self._configure_gps()
             if self.radio_rate and self.radio_rate != self.radio_configured:
                 self._cli(radio_link.firmware_commands(self.radio_rate))
                 with open(self.radio_file, 'w') as f:
@@ -257,6 +264,10 @@ class Firmware:
                 self.radio = socket.create_connection(('127.0.0.1', hb.uart_port(3)), timeout=3)
                 self.radio.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                 self.radio.setblocking(False)
+            if self.with_gps and self.gps_provider != 'MSP':
+                self.gps = socket.create_connection(('127.0.0.1', hb.uart_port(4)), timeout=3)
+                self.gps.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                self.gps.setblocking(False)
             self.boots += 1
             self.ready = not self.stopping
         except Stopped:
@@ -271,11 +282,22 @@ class Firmware:
             self.proc, self.log = hb.start_sitl(self.elf, self.rundir, name, lockstep)
 
     def _start(self, name, lockstep):
-        self._launch(name, lockstep)
-        raise_priority(self.proc)
         log = os.path.join(self.rundir, name + '.log')
-        if not hb.wait_for(log, 'bind port %d for UART1\n' % hb.uart_port(1), 15):
-            raise RuntimeError('the SITL did not open its MSP port (see %s)' % log)
+        ready = 'bind port %d for UART1\n' % hb.uart_port(1)
+        for _ in range(3):
+            self._launch(name, lockstep)
+            raise_priority(self.proc)
+            end = time.monotonic() + 15
+            while time.monotonic() < end:
+                gone = self.exited
+                if hb.wait_for(log, ready, 0.2):
+                    return
+                if gone:                 # it corrected settings from another firmware, and restarts with them
+                    break
+            else:
+                break
+            self.log.close()
+        raise RuntimeError('the SITL did not open its MSP port (see %s)' % log)
 
     def _configure(self):
         """First flight in this directory: defaults, then the heli's settings by CLI."""
@@ -293,6 +315,37 @@ class Firmware:
             print('CLI rejected:', ln.strip())
         self.proc.wait(15)                # save reboots
         self.log.close()
+
+    def _configure_gps(self):
+        """Once: what the pilot changes about it afterwards stays."""
+        self._cli(gnss.firmware_commands())
+        self._start('gps', False)
+        provider = gnss.provider_for(hb.uart_port(4))
+        self._end()
+        if provider != 'UBLOX':
+            print('GPS: this firmware cannot drive a receiver on a serial port, it gets the position over MSP')
+            self._cli(gnss.firmware_commands(provider))
+        with open(self.gps_file, 'w') as f:
+            f.write(provider + '\n')
+
+    @property
+    def gps_file(self):
+        return os.path.join(self.rundir, 'gps')
+
+    @property
+    def gps_configured(self):
+        """Whether the stored settings are for the GPS receiver, and for what this firmware can do."""
+        return self.gps_provider == 'UBLOX' or (
+            self.gps_provider is not None and os.path.getmtime(self.elf) < os.path.getmtime(self.gps_file))
+
+    @property
+    def gps_provider(self):
+        """What the firmware was set up to get the position from; None: not yet."""
+        try:
+            with open(self.gps_file) as f:
+                return f.read().strip()
+        except OSError:
+            return None
 
     @property
     def radio_file(self):
@@ -324,10 +377,13 @@ class Firmware:
         return self.proc is not None and self.proc.poll() is not None
 
     def close(self):
-        for connection in (self.msp, self.radio):
+        for connection in (self.msp, self.radio, self.gps):
             if connection:
                 connection.close()
-        self.msp = self.radio = None
+        self.msp = self.radio = self.gps = None
+        self._end()
+
+    def _end(self):
         if self.proc and self.proc.poll() is None:
             self.proc.terminate()
             try:
@@ -342,6 +398,7 @@ class Firmware:
         """This firmware, not started yet."""
         new = Firmware(self.elf, self.rundir, self.commands)
         new.radio_rate = radio_rate
+        new.with_gps = self.with_gps
         return new
 
     def shutdown(self):
@@ -360,8 +417,11 @@ class Firmware:
 class Simulator:
     """One heli on the field: the model, what drives it, crashes and resets."""
 
-    def __init__(self, craft, wind_level='off', radio=None):
+    def __init__(self, craft, wind_level='off', radio=None, gps=None):
+        """gps: a gnss.Receiver, or None."""
+        self.gps = gps
         self.link = radio or radio_link.RadioLink()
+        self.obstacles = Obstacles(solids_of(read_field()))
         self.take(craft)
         self.out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.out.bind(('127.0.0.1', hb.OUTPUT_PORT))
@@ -385,6 +445,11 @@ class Simulator:
     def take(self, craft):
         self.craft, self.heli, self.fw = craft, craft.heli, craft.fw
         self.servos, self.sensors = craft.servos, craft.sensors
+        self.collider = Collider(self.obstacles, craft.heli, shape_of(craft.heli, craft.setup))
+        if self.gps:
+            self.gps.power_on()
+            self.gps.solids = self.obstacles.solids
+            self.gps.mount(craft.heli, self.collider.tail_at)
 
     def drain(self):
         """Outputs of a firmware that is gone: left in the queue they would delay all that follow."""
@@ -425,6 +490,9 @@ class Simulator:
         heli.servo_xy, heli.turb_state = [0.0, 0.0], [0.0, 0.0, 0.0]
         if hasattr(heli, 'yaw_lag'):
             heli.yaw_lag = 0.0
+        self.collider.look()
+        if self.gps:
+            self.gps.moved()
         self.ctrl = (0.0,) * 5
         self.crash = None
         self.must_disarm = True
@@ -437,6 +505,8 @@ class Simulator:
         """The firmware starts over: its replies and its switch history with it."""
         self.drain()
         self.link.firmware_gone()
+        if self.gps:
+            self.gps.power_on()
         self.replies = MspStream()
         self.status = None
         self.ctrl = (0.0,) * 5
@@ -496,10 +566,14 @@ class Simulator:
 
     def check_crash(self, was_on_ground):
         """The model's skids carry any landing; a real heli's don't. A crash is a rotor
-        blade in the ground with the rotor turning, or hitting the ground hard."""
+        blade in the ground with the rotor turning, or hitting the ground hard. The same
+        for what stands on the field."""
         heli = self.heli
         if not all(map(math.isfinite, (*heli.pos, *heli.vel, *heli.rates))):
             return 'The model diverged'
+        why = self.collider.knock() or (self.n % LOOK_EVERY == 0 and self.collider.strike())
+        if why:
+            return why
         if heli.on_ground and not was_on_ground and self.fall_speed > HARD_LANDING:
             return 'Hard landing, %.1f m/s' % self.fall_speed
         self.fall_speed = heli.vel[2]
@@ -518,6 +592,10 @@ class Simulator:
             self.fw.send(hb.MSP_SET_RAW_RC, struct.pack('<8H', *rc))
             if self.fw.radio:            # with a radio the firmware takes these, and not those over MSP
                 self.link.exchange(self.fw.radio, rc, RC_EVERY * DT, n % STATUS_EVERY == 0)
+            if self.fw.gps:
+                self.gps.exchange(self.fw.gps, self.t, heli)
+            elif self.gps:
+                self.gps.exchange_msp(self.fw.send, self.t, heli)
             if n % STATUS_EVERY == 0:
                 self.fw.send(hb.MSP_STATUS)
             for cmd, payload in self.replies.feed(self.fw.receive()):
@@ -558,6 +636,8 @@ class Simulator:
         if self.wind.speed or self.wind.gust:
             rel = math.dist(heli.vel, heli.wind_e)
             heli.wind_e = self.wind.step(DT, max(heli.altitude, 0.0), rel)
+        if self.n % LOOK_EVERY == 0:
+            self.collider.look()
         if self.crash:
             heli.w = 0.0                 # the rotor is gone; what is left falls and slides
             heli.step(DT, 0.0, 0.0, 0.0, 0.0, 0.0)
@@ -575,6 +655,8 @@ class Simulator:
             self.crash = (why, self.t)
             self.rearm = None
             heli.rates = [0.3 * r for r in heli.rates]
+            if self.collider.in_leaves():
+                heli.vel = [0.2 * v for v in heli.vel]           # the branches catch most of it
 
     def reply(self, cmd, payload):
         if cmd != hb.MSP_STATUS or len(payload) < 21:
@@ -611,6 +693,7 @@ class Simulator:
             'crash': self.crash[0] if self.crash else None,
             'resets': self.resets, 'why': self.reset_why, 'again': self.again, 'rearming': self.rearm is not None,
             'speed': round(speed, 2), 'paused': paused,
+            'gps': self.gps and [int(self.gps.fixed), self.gps.in_use],       # fix, satellites in use
         }
 
 
@@ -629,12 +712,19 @@ def warm_up(heli):
                 yield
 
 
+def show(sim, gui, *state):
+    """Publishes a state, and the satellites if a page looks at them."""
+    gui.publish(sim.state(*state))
+    if sim.gps and gui.sky_wanted():
+        gui.publish_sky(sim.gps.summary(sim.t))
+
+
 def boot(sim, gui):
     """Start the firmware, and get the model up to speed meanwhile."""
     sim.fw.boot()
     if sys.implementation.name == 'pypy':
         for _ in warm_up(sim.heli):
-            gui.publish(sim.state('boot', 1.0, True))
+            show(sim, gui, 'boot', 1.0, True)
 
 
 def fly(sim, gui, hangar, seconds=None):
@@ -685,7 +775,7 @@ def fly(sim, gui, hangar, seconds=None):
         elif want:
             sim.link.setup = 'ok'
         if fw.error:
-            gui.publish(sim.state('error', speed, True))
+            show(sim, gui, 'error', speed, True)
             raise RuntimeError(fw.error)
         if fw.ready and fw.exited:
             print('the firmware rebooted, starting it again')
@@ -701,7 +791,7 @@ def fly(sim, gui, hangar, seconds=None):
         # keeps running, so the Configurator stays connected.
         paused = paused_by_user or (absent and not sim.heli.on_ground)
         if not fw.ready or paused:
-            gui.publish(sim.state('ok' if fw.ready else 'boot', speed, paused))
+            show(sim, gui, 'ok' if fw.ready else 'boot', speed, paused)
             time.sleep(0.02)
             due = mark_wall = time.perf_counter()
             mark_n = sim.n
@@ -711,7 +801,7 @@ def fly(sim, gui, hangar, seconds=None):
                 break
         batch += 1
         if batch % PUBLISH_EVERY == 0:
-            gui.publish(sim.state('ok', speed, False))
+            show(sim, gui, 'ok', speed, False)
         now = time.perf_counter()
         if now - mark_wall >= 1.0:
             speed = (sim.n - mark_n) * DT / (now - mark_wall)
@@ -794,6 +884,7 @@ class Craft:
         rundir = os.path.abspath(os.path.join(a.dir, name))
         os.makedirs(rundir, exist_ok=True)
         self.fw = Firmware(elf, rundir, commands_for(setup, self.heli, self.rpm, own.cli if own else ()))
+        self.fw.with_gps = bool(a.gps)
         self.servos = Servos(a.servos)
         self.sensors = Sensors(a.gyro_chip, a.vibration, gear_ratio=self.heli.gear)
 
@@ -844,6 +935,7 @@ class Hangar:
             'pypy': sys.implementation.name == 'pypy', 'windLevels': list(WINDS),
             'helis': [{'id': n, 'name': setups[n]['name'], 'size': setups[n].get('size', ''), 'kind': setups[n].get('kind', 'sport'),
                        'about': setups[n].get('about', '')} for n in self.choices],
+            'gps': bool(self.a.gps),
             'configurator': {'url': self.configurator, 'address': 'tcp://127.0.0.1:%d' % hb.uart_port(2)},
         }
 
@@ -858,6 +950,10 @@ def main():
     ap.add_argument('--servos', choices=sorted(SERVO_TYPES), default='ideal', help='servo dynamics (servos.py)')
     ap.add_argument('--vibration', metavar='HELI', help='rotor vibration on the gyro (as heli_bridge.py)')
     ap.add_argument('--gyro-chip', metavar='CHIP', help='gyro and accelerometer noise (as heli_bridge.py)')
+    ap.add_argument('--gps', default=','.join(gnss.SYSTEMS), metavar='SYSTEMS',
+                    help='the satellites its GPS receiver uses (%(default)s), or off')
+    ap.add_argument('--location', default='%g,%g,%g' % gnss.PLACE, metavar='LAT,LON,HEIGHT',
+                    help='where the flying field is, deg and m above sea level: which satellites are over it (%(default)s)')
     ap.add_argument('--cli', action='append', default=[], metavar='COMMAND',
                     help='extra CLI command for the first configuration (repeatable)')
     ap.add_argument('--dir', metavar='DIR', default=WORK, help='where every heli keeps its configuration, in DIR/<heli> (default work/)')
@@ -872,6 +968,11 @@ def main():
     if not a.no_pypy:
         use_pypy()
 
+    try:
+        a.gps = gnss.parse_systems(a.gps) if a.gps != 'off' else None
+        place = gnss.parse_place(a.location)
+    except ValueError as e:
+        ap.error(str(e))
     elf = os.path.abspath(a.elf)
     if not os.path.isfile(elf):
         ap.error('no such file: %s' % elf)
@@ -891,7 +992,7 @@ def main():
     print('%s at %d rpm. Flying field: %s' % (craft.title, craft.rpm, gui.url))
     print('Configurator: tcp://127.0.0.1:%d. Configuration: %s. Ctrl-C ends.'
           % (hb.uart_port(2), craft.fw.rundir), flush=True)
-    sim = Simulator(craft, a.wind, radio)
+    sim = Simulator(craft, a.wind, radio, a.gps and gnss.Receiver(place, systems=a.gps))
     configurator = WebConfigurator(os.path.join(a.dir, 'configurator'), hb.uart_port(2),
                                    lambda: sim.fw.ready and not sim.fw.exited, gui.port + 1, a.configurator)
     configurator.start()

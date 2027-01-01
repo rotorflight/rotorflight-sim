@@ -5,39 +5,6 @@
 import * as THREE from "three";
 import { SUN } from "./backdrop.js";
 
-// The rows of trees.webp: width and height of the picture in metres at the size it is used in.
-const JACARANDA = { row: 0, size: 19 };
-const BROADLEAF = { row: 1, size: 12 };
-const OLD_TREE = { row: 2, size: 12 };
-const SHRUBS = { row: 3, size: 11 };
-
-function treeSpots(rand) {
-  const spots = [];
-  const place = (x, z, scale, kinds) => spots.push({ x, z, kind: kinds[Math.floor(rand() * kinds.length)], scale });
-  const tall = [JACARANDA, BROADLEAF, BROADLEAF, BROADLEAF, JACARANDA, BROADLEAF, OLD_TREE];
-
-  // A wood edge across the runway with shrubs in front, a loose row behind the pilot, and
-  // clumps further out. The approach and departure ends stay open.
-  for (let z = -330; z < 190; z += 7) {
-    const edge = -165 + 12 * Math.sin(z / 47);
-    for (let row = 0; row < 3; row++) {
-      if (rand() < 0.85) place(edge - row * 11 - rand() * 9, z + rand() * 6, 0.75 + rand() * 0.55, tall);
-    }
-    if (rand() < 0.6) place(edge + 5 + rand() * 5, z + rand() * 6, 0.5 + rand() * 0.4, [SHRUBS]);
-  }
-  for (let z = -260; z < 130; z += 15) if (rand() < 0.65) place(92 + rand() * 24, z + rand() * 9, 0.65 + rand() * 0.5, tall);
-  for (let i = 0; i < 34; i++) {
-    const a = rand() * 2 * Math.PI;
-    const r = 260 + rand() * 260;
-    const x = Math.sin(a) * r;
-    const z = -Math.cos(a) * r;
-    if (Math.abs(x) < 90) continue;
-    const count = 3 + Math.floor(rand() * 9);
-    for (let k = 0; k < count; k++) place(x + (rand() - 0.5) * 60, z + (rand() - 0.5) * 24, 0.65 + rand() * 0.6, k % 4 ? tall : [SHRUBS]);
-  }
-  return spots;
-}
-
 function treePictures(spots, rand, atlas) {
   const plane = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
   const geometry = new THREE.InstancedBufferGeometry();
@@ -121,8 +88,10 @@ function shadeUnder(spots, rand) {
   return mesh;
 }
 
-export function trees(rand, atlas) {
-  const spots = treeSpots(rand);
+// layout: field.json. Its kinds have the row in trees.webp and the width and height of the
+// picture in metres at scale 1.
+export function trees(rand, atlas, layout) {
+  const spots = layout.trees.map(([along, right, kind, scale]) => ({ x: right, z: -along, kind: layout.kinds[kind], scale }));
   const group = new THREE.Group();
   group.add(shadeUnder(spots, rand), treePictures(spots, rand, atlas));
   return group;

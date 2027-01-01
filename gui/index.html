@@ -4,7 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Rotorflight Simulator</title>
-  <link rel="icon" href="icon.svg">
+  <meta name="theme-color" content="#121517">
+  <link rel="icon" type="image/png" sizes="192x192" href="brand/favicon-192.png">
+  <link rel="icon" type="image/png" sizes="512x512" href="brand/favicon-512.png">
   <link rel="stylesheet" href="style.css">
   <script type="importmap">
     { "imports": { "three": "./vendor/three/three.module.js" } }
@@ -12,18 +14,20 @@
   <script type="module" src="js/main.js"></script>
 </head>
 <body>
+  <img id="splash" src="brand/logo.svg" alt="">
   <canvas id="view" aria-label="Flying field"></canvas>
 
   <div id="hud">
     <div id="top">
     <div id="status" class="panel" role="status">
-      <span id="dot"></span><span id="status-text">Connecting to the simulator…</span>
+      <img id="logo" src="brand/logo.svg" alt="Rotorflight"><span id="dot"></span><span id="status-text">Connecting to the simulator…</span>
     </div>
 
     <div id="controls" class="panel">
       <button id="helis" title="Fly another heli" aria-expanded="false">Heli</button>
       <button id="bench" title="Change this heli's settings in the Rotorflight Configurator" aria-expanded="false">Configurator</button>
       <button id="radio" title="Set up the radio, gamepad or keyboard (C)" aria-expanded="false">Controller <kbd>C</kbd></button>
+      <button id="gps" title="The satellites over the field and what the heli's GPS receiver makes of them (G)" aria-expanded="false">GPS <kbd>G</kbd></button>
       <button id="reset" title="Back to the start point with a full battery (R)">Reset <kbd>R</kbd></button>
       <button id="pause" title="Pause (P)">Pause <kbd>P</kbd></button>
       <button id="camera" title="Pilot, chase, or a close look: drag to turn, wheel to move (V)">View: pilot <kbd>V</kbd></button>
@@ -50,7 +54,7 @@
         <div><dt>Battery</dt><dd><b id="v-battery">–</b> <span id="v-volts"></span></dd></div>
         <div><dt>Load</dt><dd><b id="v-load">–</b> g</dd></div>
         <div><dt>Wind</dt><dd><b id="v-wind">–</b> m/s</dd></div>
-        <div><dt>Heli</dt><dd id="heli-name">–</dd></div>
+        <div><dt>GPS</dt><dd><b id="v-gps">–</b> <span id="v-fix"></span></dd></div>
       </dl>
     </div>
 
@@ -87,6 +91,26 @@
     <p class="hint">What you save there stays with <span id="bench-heli"></span> until you restore the original settings.</p>
     <p class="hint">An installed Configurator works too if it supports this firmware: choose Manual Selection and connect to <code id="address"></code>.</p>
     <button id="defaults">Restore original settings</button>
+  </section>
+
+  <section id="gps-panel" class="panel dialog side" aria-labelledby="gps-title" hidden>
+    <header><h2 id="gps-title">GPS</h2><button class="close" aria-label="Close">✕</button></header>
+    <p id="gps-wait" class="hint">Waiting for the receiver…</p>
+    <div id="gps-view">
+      <p><b id="gps-fix"></b> <span id="gps-used"></span></p>
+      <svg id="gps-sky" viewBox="-150 -146 300 296" role="img" aria-label="The satellites in the sky: the centre is overhead, the rim the horizon"></svg>
+      <p id="gps-legend" class="hint"><i class="used"></i>used <i class="locked"></i>received <i class="seen"></i>not received<br>G GPS, E Galileo, C BeiDou, R GLONASS</p>
+      <svg id="gps-bars" viewBox="0 0 580 96" role="img" aria-label="Signal strength of each satellite in dB-Hz"></svg>
+      <p id="gps-sat" class="hint"></p>
+      <dl>
+        <dt>Signal</dt><dd id="gps-signal"></dd>
+        <dt title="Dilution of precision: how the geometry of the satellites spreads the errors. Small is good">DOP</dt><dd id="gps-dop"></dd>
+        <dt title="What the receiver itself believes">Accuracy</dt><dd id="gps-accuracy"></dd>
+        <dt title="Against the heli's real position, which no receiver knows">In truth</dt><dd id="gps-error"></dd>
+        <dt>Time</dt><dd id="gps-time"></dd>
+      </dl>
+      <p class="hint">The antenna looks up from the tail boom. Inverted it looks at the ground: satellites get weak and drop out, and their reflections pull the position away.</p>
+    </div>
   </section>
 
   <section id="controller" class="panel dialog" aria-labelledby="controller-title" hidden>
@@ -132,6 +156,6 @@
     <p id="keyboard-help" class="hint">Keyboard: collective <kbd>W</kbd><kbd>S</kbd>, yaw <kbd>A</kbd><kbd>D</kbd>, cyclic with the arrows, switches <kbd>1</kbd>–<kbd>5</kbd>, rescue <kbd>Space</kbd>.</p>
   </section>
 
-  <div id="fatal" hidden></div>
+  <div id="fatal" hidden><img src="brand/logo.svg" alt="Rotorflight"><p id="fatal-text"></p></div>
 </body>
 </html>
