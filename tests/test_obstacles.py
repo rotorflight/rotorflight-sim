@@ -74,6 +74,11 @@ class Shapes(unittest.TestCase):
         """It closes in on the eave slowly: 0.27 m of it are inside."""
         self.assertTrue(disk_hits((14, 47.1, -3), UP, 0.79, ROOF))
 
+    def test_disk_close_to_something_round(self):
+        post, side = Cylinder('post', (0, 0, -3), (0, 0, 3), 3.0), (0.0, 1.0, 0.0)
+        self.assertFalse(disk_hits((0.3, 3.02, 0), side, 0.79, post))
+        self.assertTrue(disk_hits((0.3, 3.005, 0), side, 0.79, post))
+
     def test_disk_against_its_points(self):
         rng, hits, misses = random.Random(3), 0, 0
         for _ in range(400):
