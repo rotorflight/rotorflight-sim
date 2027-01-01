@@ -1,6 +1,9 @@
 """The parts of the flight simulator (heli/fly.py) that need no firmware: its process, and the
 folder with the settings."""
+import glob
+import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -11,6 +14,28 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'heli'))
 import fly  # noqa: E402
+import gui_server  # noqa: E402
+
+
+class Bodies(unittest.TestCase):
+    """The modelled bodies that airframes name (gui/js/models.js)."""
+
+    def test_every_model_is_there_and_has_its_parts(self):
+        found = 0
+        for path in glob.glob(os.path.join(os.path.dirname(fly.__file__), 'airframes', '*.json')):
+            with open(path) as f:
+                name = json.load(f)['shape'].get('model')
+            if not name:
+                continue
+            found += 1
+            glb = os.path.join(gui_server.GUI_DIR, 'assets', 'helis', name + '.glb')
+            with open(glb, 'rb') as f:
+                magic, version, size, length, kind = struct.unpack('<4sIII4s', f.read(20))
+                nodes = {n.get('name') for n in json.loads(f.read(length))['nodes']}
+            self.assertEqual((magic, version, size, kind), (b'glTF', 2, os.path.getsize(glb), b'JSON'))
+            self.assertLessEqual({'canopy', 'static'}, nodes)
+            self.assertIn('.glb', gui_server.CONTENT_TYPES)
+        self.assertGreater(found, 0)
 
 
 class Boot(unittest.TestCase):

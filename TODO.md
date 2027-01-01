@@ -397,8 +397,8 @@ the first-order gain at 5-10 Hz and ~60 deg more lag at 12 Hz.
       `--debug-mode` / `--debug-log` write the firmware's debug values (`MSP_DEBUG`, e.g.
       `PROFILE_BLEND`) every 20 ms
 - [x] A profile-switch check: `--profile-switch` with `--check` judges the yaw rate above
-      ~5 Hz for 6 s after the switch (below 20 deg/s). CI job `profile-switch` merges
-      rotorflight-firmware#591 onto the SITL and flies the M7R downshift in hover: with
+      ~5 Hz for 6 s after the switch (below 20 deg/s). CI job `profile-switch` flies
+      the M7R downshift in hover (rotorflight-firmware#591, now in firmware master): with
       `gov_profile_blend = OFF` it must fail on the wag, with `ON` pass
 - [x] Collective blend (`gov_profile_blend_collective` of #591): the scenario's rate
       profiles fly the log's collective curves (114 / 122); with the stick held the check

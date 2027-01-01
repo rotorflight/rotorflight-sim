@@ -5,6 +5,7 @@ import { Field } from "./field.js";
 import { Hud } from "./hud.js";
 import { Input } from "./input.js";
 import { SimLink } from "./link.js";
+import { loadModel } from "./models.js";
 import { Panels, showBench, showHelis } from "./panels.js";
 import { RadioLink } from "./radio.js";
 import { ControllerSetup } from "./setup.js";
@@ -188,13 +189,14 @@ async function main() {
   const flown = { config: null, heli: null, canopy: true, loading: null, restore: null };
 
   // The heli that the simulator flies: at the start, and whenever it changes to another one.
-  const show = (next) => {
+  const show = async (next) => {
+    const model = await loadModel(next.airframe);
     flown.config = next;
     if (flown.heli) {
       scene.remove(flown.heli.object);
       flown.heli.dispose();
     }
-    flown.heli = new FblHeli(next);
+    flown.heli = new FblHeli(next, model);
     flown.heli.canopy.visible = flown.canopy;
     scene.add(flown.heli.object);
     field.setHeli(next.radius, flown.heli.rotorDisks);
@@ -209,11 +211,11 @@ async function main() {
   };
   const change = async () => {
     try {
-      show(await link.loadConfig());
+      await show(await link.loadConfig());
     } catch { /* the simulator is gone for a moment: the next state asks again */ }
     flown.loading = null;
   };
-  show(config);
+  await show(config);
   hud.buildWind(config.windLevels, (level) => link.send("wind", level));
   bindControls(cameras, panels, flown);
   input.onDevice = (pad) => hud.setDevice(pad);

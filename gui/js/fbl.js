@@ -3,7 +3,8 @@
 // are built in the 700's dimensions; an airframe of another size says how much smaller it is
 // (shape.scale), and the 200 has the motor under its main shaft (shape.direct_drive) and
 // another one at the tail (shape.tail_motor). A scale helicopter wears a fuselage around the
-// same mechanics (shape.fuselage: bo105.js), which sit higher in it (shape.lift).
+// same mechanics (shape.fuselage: bo105.js, or a modelled one, shape.model: models.js), which sit
+// higher in it (shape.lift).
 //
 // What moves, moves as on the real machine and from the firmware's own outputs: the servos
 // push the swashplate up and tilt it, the links carry that to the blade grips once a turn,
@@ -14,6 +15,7 @@
 // ground, m) to three.js: right = +x, up = +y, forward = -z.
 import * as THREE from "three";
 import { buildBo105 } from "./bo105.js";
+import { wearModel } from "./models.js";
 import { RotorDisk, hubBlur } from "./rotor.js";
 import { Link, V, blade, box, canvasTexture, cylinder, gear, loft, mergeParts, mesh, plate, ring, tube } from "./shapes.js";
 
@@ -95,7 +97,8 @@ function text(c, string, x, y, size, color, align = "center", weight = "bold") {
 }
 
 export class FblHeli {
-  constructor(config) {
+  // model: the body from models.js, if the airframe has one
+  constructor(config, model = null) {
     this.config = config;
     this.frame = atFullSize(config.airframe);
     this.shape = config.airframe.shape;
@@ -123,12 +126,15 @@ export class FblHeli {
     this.buildServos();
     this.buildHead();
     this.buildTail();
-    if (this.shape.fuselage) this.canopy = buildBo105(this, (x, y, z) => at(x, y, z - this.frame.lift));
+    const inFuselage = (x, y, z) => at(x, y, z - this.frame.lift);
+    const modelled = model ? wearModel(this, model, inFuselage) : [];
+    if (model) [this.canopy] = modelled;
+    else if (this.shape.fuselage) this.canopy = buildBo105(this, inFuselage);
     else {
       this.buildSkids();
       this.buildCanopy();
     }
-    mergeParts(this.body, new Set([this.tubeGear, this.led, this.canopy, this.disk.mesh, this.tailDisk.mesh]));
+    mergeParts(this.body, new Set([this.tubeGear, this.led, this.canopy, this.disk.mesh, this.tailDisk.mesh, ...modelled]));
     this.rotorDisks = [this.disk, this.tailDisk];
     const painted = (material) => {
       const found = [];
@@ -188,7 +194,7 @@ export class FblHeli {
       if (!o.isMesh) return;
       o.geometry.dispose();
       for (const material of [o.material].flat()) {
-        material.map?.dispose();
+        for (const value of Object.values(material)) if (value?.isTexture) value.dispose();
         material.dispose();
       }
       o.dispose?.();
@@ -457,16 +463,17 @@ export class FblHeli {
     this.add(cylinder(0.011, 0.040, "y", 24), m.anodised, V(0, -0.012, 0), this.head);
     this.add(cylinder(0.013, 0.005, "y", 24, 0.009), m.accent, V(0, 0.016, 0), this.head);
     this.add(new THREE.SphereGeometry(0.007, 18, 10, 0, TAU, 0, Math.PI / 2), m.aluminium, V(0, 0.0185, 0), this.head);
+    const [skin, weave, tip, band, mark] = this.shape.blade_colors ?? ["#1b1c20", "#2b2d33", "#ffffff", RED, YELLOW];
     this.bladeMaterial = label(1024, 128, (c, w, h) => {              // u across the chord, v root to tip
-      c.fillStyle = "#1b1c20";
+      c.fillStyle = skin;
       c.fillRect(0, 0, w, h);
-      c.fillStyle = "#ffffff";
+      c.fillStyle = tip;
       c.fillRect(0, 0, w, h * 0.06);                                  // white tip,
-      c.fillStyle = RED;
+      c.fillStyle = band;
       c.fillRect(0, h * 0.06, w, h * 0.04);                           // red band
-      c.fillStyle = "#2b2d33";
+      c.fillStyle = weave;
       for (let i = 0; i < 40; i++) c.fillRect(0, h * (0.12 + i * 0.022), w, h * 0.003);
-      c.fillStyle = YELLOW;
+      c.fillStyle = mark;
       c.fillRect(0, h * 0.78, w, h * 0.006);
     }, { roughness: 0.3, side: THREE.DoubleSide, transparent: true, forceSinglePass: true });
     this.arms = Array.from({ length: this.blades }, (_, i) => {
@@ -620,9 +627,12 @@ export class FblHeli {
     this.add(cylinder(0.026, 0.020, "x", 36), m.anodised, V(-0.028, 0, 0), this.tail);
     this.add(cylinder(0.0263, 0.004, "x", 36), m.accent, V(-0.028, 0, 0), this.tail);
     this.add(cylinder(0.009, 0.012, "x", 20), m.plastic, V(t.y, 0, 0), this.tail);
-    this.tailBlade = label(8, 8, (c, w, h) => {
-      c.fillStyle = "#f07f13";
+    const [skin, tip] = this.shape.propeller_colors ?? ["#f07f13", "#f07f13"];
+    this.tailBlade = label(8, 64, (c, w, h) => {
+      c.fillStyle = skin;
       c.fillRect(0, 0, w, h);
+      c.fillStyle = tip;
+      c.fillRect(0, 0, w, h * 0.2);
     }, { roughness: 0.4, side: THREE.DoubleSide, transparent: true, forceSinglePass: true });
     for (const i of [0, 1]) {
       const arm = new THREE.Group();
@@ -641,7 +651,7 @@ export class FblHeli {
   buildTailDisk(root) {
     const t = this.frame.tail_rotor;
     this.tailDisk = new RotorDisk({ ...t, root }, 2, this.tailBlade.map);
-    this.tailDisk.mesh.rotation.z = Math.PI / 2;
+    this.tailDisk.mesh.rotation.z = -Math.PI / 2;      // it turns the way the tail does
     this.tailDisk.mesh.position.x = t.y;
     this.tail.add(this.tailDisk.mesh);
   }
@@ -778,7 +788,7 @@ export class FblHeli {
     this.head.rotation.y = this.shaft.rotation.y = this.outer.rotation.y = -this.angle;
     this.bell.rotation.y = this.shape.direct_drive ? -this.angle : this.motorAngle;
     if (this.tubeGear) this.tubeGear.rotation.z = this.motorAngle;
-    this.tail.rotation.x = this.tailAngle;
+    this.tail.rotation.x = -this.tailAngle;            // leading edges first: the upper blade moves forward
 
     const fade = (materials, parts, opacity) => {
       for (const material of materials) material.opacity = opacity;
