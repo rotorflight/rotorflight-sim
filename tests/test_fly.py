@@ -3,12 +3,14 @@ folder with the settings."""
 import glob
 import json
 import os
+import socket
 import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -99,6 +101,30 @@ class Boot(unittest.TestCase):
         started, took = self.boot(60.0, 0.2)
         self.assertEqual(started, ['defaults'])
         self.assertLess(took, 10.0)
+
+
+class Rehearsal(unittest.TestCase):
+    """The flight that PyPy compiles the simulator in, before the first real one."""
+
+    def test_a_twin_flies_crashes_and_leaves_the_simulator_alone(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch('fly.REHEARSALS', ('light',)):
+            args = types.SimpleNamespace(dir=folder, heli='m7r', gps=('GPS',), servos='ideal', gyro_chip=None, vibration=None,
+                                         fresh=False, headspeed=None, cli=[])
+            hangar = fly.Hangar('no.elf', args)
+            sim = fly.Simulator(hangar.first(), gps=hangar.receiver())
+            self.addCleanup(sim.out.close)
+            self.addCleanup(sim.fdm.close)
+            before = list(sim.heli.pos), sim.heli.w, sim.n, sim.timeouts, sim.resets, sim.gps.epoch
+            height, whys = 0.0, set()
+            for twin in fly.rehearse(sim, hangar):
+                height = max(height, twin.heli.altitude)
+                whys.add(twin.crash and twin.crash[0])
+            self.assertGreater(height, 2.0)                      # it took off ...
+            self.assertEqual(len(whys), 2, whys)                 # ... and crashed, once
+            self.assertEqual((twin.resets, twin.timeouts), (1, 0))
+            self.assertEqual(before, (list(sim.heli.pos), sim.heli.w, sim.n, sim.timeouts, sim.resets, sim.gps.epoch))
+            sim.out.settimeout(0.05)
+            self.assertRaises(socket.timeout, sim.out.recv, 256)      # nothing left for the firmware's turn
 
 
 class GpsSetup(unittest.TestCase):

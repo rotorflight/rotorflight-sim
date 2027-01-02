@@ -293,6 +293,9 @@ More about them:
   real time instead of 1.1 on a 4-core laptop (i7-1165G7) with the page open. Unpack it as
   `work/pypy` or put `pypy3` on the PATH; `fly.py` starts itself again on it. The physics are
   the same to the last bit.
+  PyPy compiles the simulator while it runs, and the flight stutters while it does. So the page
+  waits some seconds longer at the start and after a change of heli: a second simulator flies
+  first, unseen, with a stand-in for the firmware.
 
 `tests/fly_check.py <rotorflight_SITL.elf>` flies it end to end, without a browser.
 

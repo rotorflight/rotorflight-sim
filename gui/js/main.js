@@ -41,6 +41,24 @@ function createRenderer(canvas) {
   return renderer;
 }
 
+// The graphics card gets a thing's shader and data when it is first drawn, which takes up to a
+// quarter of a second. So everything is drawn once at the start, what only shows in flight as
+// well (the blurred rotors, the dust), and then the picture as it should be.
+function drawEverything(renderer, scene, camera) {
+  const hidden = [];
+  const culled = [];
+  scene.traverse((object) => {
+    if (!object.visible) hidden.push(object);
+    if (object.frustumCulled) culled.push(object);
+  });
+  for (const object of hidden) object.visible = true;
+  for (const object of culled) object.frustumCulled = false;
+  renderer.render(scene, camera);
+  for (const object of hidden) object.visible = false;
+  for (const object of culled) object.frustumCulled = true;
+  renderer.render(scene, camera);
+}
+
 // flown.heli is the 3D model of the moment: another one takes its place when the heli changes.
 function bindControls(cameras, panels, flown) {
   const flip = (name) => {
@@ -205,6 +223,7 @@ async function main() {
     scene.add(flown.heli.object);
     field.setHeli(next.radius, flown.heli.rotorDisks);
     cameras.setHeli(next.pilot, next.radius);
+    drawEverything(renderer, scene, cameras.camera);
     document.title = `${next.name} – Rotorflight Simulator`;
     hud.describe(next);
     showBench(next);

@@ -23,8 +23,8 @@ there is one in work/pypy or on the PATH, fly.py starts itself again on it.
 """
 
 import argparse
-import copy
 import ctypes
+import json
 import math
 import os
 import shutil
@@ -35,6 +35,11 @@ import sys
 import threading
 import time
 import webbrowser
+
+try:
+    import pypyjit
+except ImportError:                  # not PyPy
+    pypyjit = None
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gnss                                                   # noqa: E402
@@ -48,7 +53,7 @@ from physical import read_airframe                        # noqa: E402
 from sensors import Sensors                                   # noqa: E402
 from servos import Servos, TYPES as SERVO_TYPES               # noqa: E402
 from settings import Keeper, parse                            # noqa: E402
-from swash import Swash                                       # noqa: E402
+from swash import SERVO_FLAG_REVERSED, SWASH_120, Swash, TAIL_MODE_VARIABLE   # noqa: E402
 from web_configurator import SOURCE as CONFIGURATOR, WebConfigurator   # noqa: E402
 from wind import Wind                                         # noqa: E402
 
@@ -68,6 +73,7 @@ AUTO_CRASH_TIME = 1.0         # the same with auto-arm: the pilot wants to fly a
 SPIN = 0.98                   # of the headspeed: how fast auto-arm keeps the rotor for the motor
 SPIN_TIME = 15.0              # s that takes at most
 NOT_AGAIN = ('heli', 'defaults', 'reboot')     # resets that auto-arm leaves to the pilot
+REHEARSALS = ('off', 'light')  # flights before the first one, in this wind (rehearse)
 LOOK_EVERY = int(0.002 / DT)  # steps between two looks at the obstacles: 8 cm at 40 m/s
 AT_REST = (0.0, 0.0, 0.0, -0.3)      # the sticks of a heli on the ground
 
@@ -464,16 +470,19 @@ class Firmware:
 class Simulator:
     """One heli on the field: the model, what drives it, crashes and resets."""
 
-    def __init__(self, craft, wind_level='off', radio=None, gps=None):
-        """gps: a gnss.Receiver, or None."""
+    def __init__(self, craft, wind_level='off', radio=None, gps=None, sockets=None):
+        """gps: a gnss.Receiver, or None. sockets: another simulator's, to fly in its place."""
         self.gps = gps
         self.link = radio or radio_link.RadioLink()
         self.obstacles = Obstacles(solids_of(read_field()))
         self.take(craft)
-        self.out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.out.bind(('127.0.0.1', hb.OUTPUT_PORT))
-        self.out.settimeout(0.05)
-        self.fdm = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        if sockets:
+            self.out, self.fdm = sockets
+        else:
+            self.out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            self.out.bind(('127.0.0.1', hb.OUTPUT_PORT))
+            self.out.settimeout(0.05)
+            self.fdm = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.n = 0                       # steps flown, never set back: it is the clock
         self.timeouts = 0
         self.ctrl = (0.0,) * 5           # throttle, roll, pitch, yaw, collective
@@ -744,19 +753,93 @@ class Simulator:
         }
 
 
-def warm_up(heli):
-    """PyPy compiles what runs often, and is slow until it has: fly a copy of the heli through
-    spool-up, take-off and stick movements, twice, before the firmware boots. A generator, so
-    the page gets its states in between."""
-    for _ in range(2):
-        h = copy.deepcopy(heli)
-        for i in range(int(8.0 / DT)):
-            t = i * DT
-            fly_about = t > 4.0
-            h.step(DT, min(0.62, 0.2 * t), *((0.06 * math.sin(3 * t), 0.06 * math.sin(2 * t), 0.17, 1.2 * h.coll_hover)
-                                             if fly_about else (0.0, 0.0, 0.0, 0.0)))
-            if i % 200 == 0:
-                yield
+class Understudy:
+    """Stands in for the firmware in the rehearsal: a 120 degree swash, answers as the firmware's,
+    and a pilot who keeps the heli level."""
+    radio = None
+    exited = False
+
+    def __init__(self, sim):
+        self.sim = sim
+        self.out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        # some servos reversed, as on most helis
+        self.swash = Swash([dict(mid=1500, rneg=500, rpos=500, flags=SERVO_FLAG_REVERSED * (i % 2)) for i in range(4)],
+                           (0, TAIL_MODE_VARIABLE + bool(sim.heli.tail_motor), 0, 0, SWASH_120) + (0,) * 10, (1.0,) * 4)
+        self.gps, self.other_end = socket.socketpair() if sim.gps else (None, None)      # the receiver's serial port
+        if self.gps:
+            self.gps.setblocking(False)
+        self.asked = False
+        self.throttle = 0.0
+
+    def send(self, cmd, payload=b''):
+        self.asked = self.asked or hb.msp_frame(cmd, payload)[4] == hb.MSP_STATUS
+
+    def receive(self):
+        if not self.asked:
+            return b''
+        self.asked = False
+        payload = bytes(6) + struct.pack('<I', 1) + bytes(12)
+        return b'$M>' + bytes([len(payload), hb.MSP_STATUS]) + payload + b'\0'
+
+    def fly(self, bank, nose, climb):
+        """Sends the outputs for the next step. bank, nose up: rad; climb: m/s."""
+        heli = self.sim.heli
+        roll, pitch, _ = euler(heli.q)
+        p, q, r = heli.rates
+        limit = lambda x: max(-0.3, min(0.3, x))
+        self.throttle = max(0.0, min(1.0, self.throttle + 0.5 * DT, 0.5 + 8.0 * (1.0 - heli.w / heli.nominal_w)))
+        x, y = limit(0.3 * (bank - roll) - 0.06 * p), -limit(0.3 * (nose - pitch) - 0.06 * q)
+        coll = heli.coll_hover * max(-1.0, min(2.0, 1.0 + 0.3 * (climb + heli.vel[2])))
+        yaw = max(0.0, min(0.6, 0.17 - 0.3 * r)) if heli.tail_motor else max(-0.6, min(0.6, 0.3 * r - 0.17))
+        servos = [a * x + b * y + c * coll for a, b, c in self.swash.matrix] + [yaw]
+        pulses = [round(1500 + 500 * (-v if i % 2 else v)) for i, v in enumerate(servos)]
+        self.out.sendto(struct.pack('<4f8f20x', self.throttle, yaw, 0.0, 0.0, *pulses, 0.0, 0.0, 0.0, 0.0),
+                        ('127.0.0.1', hb.OUTPUT_PORT))
+
+    def close(self):
+        for s in (self.out, self.gps, self.other_end):
+            if s:
+                s.close()
+
+
+def rehearse(sim, hangar):
+    """PyPy compiles what runs often, every way through it on its own, and the flight stutters while
+    it does. So a twin of the simulator flies first, before the firmware boots: spool-up, take-off,
+    every stick, a crash and the reset. A generator, so the page gets its states in between.
+    The twin is built and not copied: what PyPy compiles is for objects that got their attributes
+    in the same way, and a copy did not. Meanwhile PyPy compiles much sooner than it would: what
+    comes up 200 times in the real flight comes up 10 times in this one."""
+    if pypyjit:
+        pypyjit.set_param('trace_eagerness=10,threshold=100,function_threshold=150')
+    twin = Simulator(hangar.craft(sim.craft.name), gps=sim.gps and hangar.receiver(), sockets=(sim.out, sim.fdm))
+    twin.fw = pilot = Understudy(twin)
+    try:
+        for wind in REHEARSALS:
+            twin.set_wind(wind)
+            twin.set_input(AT_REST, (0, 0, 1, 0, 0))
+            start, resets, pilot.throttle = twin.n, twin.resets, 0.0
+            if twin.gps and resets:              # searches the sky in the first flight, has its fix in the second
+                for c in twin.gps.channels:
+                    c.valid_until = math.inf
+            while twin.resets == resets and twin.n - start < 15.0 / DT:
+                t = (twin.n - start) * DT
+                if twin.n % RC_EVERY == 0:
+                    twin.set_input((0.3 * math.sin(3 * t), 0.3 * math.sin(2 * t), 0.0, 0.2), (1, 2, 1, 0, 1))
+                if t > 1.5 and not twin.crash:
+                    twin.heli.w = max(twin.heli.w, 0.95 * twin.heli.nominal_w)       # the rest of the spool-up is the same
+                lean = 0.35 if t > 3.5 else 0.0
+                climb = 0.0 if t < 2.0 else 1.5 if t < 5.0 else 0.0 if t < 8.0 else -10.0
+                pilot.fly(lean * math.sin(3 * t) if t < 8.0 else 1.2, lean * math.sin(2 * t), climb)     # and over
+                twin.step()
+                if twin.n % (BATCH * PUBLISH_EVERY) == 0:
+                    json.dumps(twin.state('ok', 1.0, False))
+                if twin.n % 200 == 0:
+                    yield twin
+    finally:
+        if pypyjit:
+            pypyjit.set_param('default')
+        pilot.close()
+        sim.drain()
 
 
 def show(sim, gui, *state):
@@ -766,11 +849,11 @@ def show(sim, gui, *state):
         gui.publish_sky(sim.gps.summary(sim.t))
 
 
-def boot(sim, gui):
+def boot(sim, gui, hangar):
     """Get the model up to speed, then start the firmware. Not both at once, which would save a
     second: PyPy 8.1.1 crashes at times if it compiles the model while the firmware's thread runs."""
-    if sys.implementation.name == 'pypy':
-        for _ in warm_up(sim.heli):
+    if pypyjit:
+        for _ in rehearse(sim, hangar):
             show(sim, gui, 'boot', 1.0, True)
     sim.fw.boot()
 
@@ -782,7 +865,7 @@ def fly(sim, gui, hangar, seconds=None):
     batch = 0
     paused_by_user = False
     speed, mark_wall, mark_n = 1.0, start, 0
-    boot(sim, gui)
+    boot(sim, gui, hangar)
     while seconds is None or time.perf_counter() - start < seconds:
         for name, value in gui.take_commands():
             if name == 'reset':
@@ -800,7 +883,7 @@ def fly(sim, gui, hangar, seconds=None):
                 want = sim.link.rate()
                 if want and not radio_link.rate_fits(sim.fw.radio_configured, want):
                     sim.fw.radio_rate = want
-                boot(sim, gui)
+                boot(sim, gui, hangar)
             elif name == 'defaults' and value == sim.craft.name:      # not one that another page changed to
                 sim.fw.shutdown()
                 sim.fw = sim.craft.fw = sim.fw.again(sim.link.rate())
@@ -940,9 +1023,10 @@ class Craft:
 class Hangar:
     """The helis the page can choose from."""
 
-    def __init__(self, elf, a):
+    def __init__(self, elf, a, place=gnss.PLACE):
         self.elf, self.a = elf, a
         self.configurator = None         # the address it opens at, once it is served
+        self.receiver = lambda: a.gps and gnss.Receiver(place, systems=a.gps)        # a new GPS receiver
 
     def craft(self, name):
         if name == self.first_name:
@@ -1027,7 +1111,7 @@ def main():
     lock = claim(a.dir)
     if not lock:
         ap.error('another simulator uses %s: end that one, or give this one its own --dir' % os.path.abspath(a.dir))
-    hangar = Hangar(elf, a)
+    hangar = Hangar(elf, a, place)
     try:
         craft = hangar.first()
     except (ValueError, TypeError) as e:
@@ -1040,7 +1124,7 @@ def main():
     print('%s at %d rpm. Flying field: %s' % (craft.title, craft.rpm, gui.url))
     print('Configurator: tcp://127.0.0.1:%d. Configuration: %s. Ctrl-C ends.'
           % (hb.uart_port(2), craft.fw.rundir), flush=True)
-    sim = Simulator(craft, a.wind, radio, a.gps and gnss.Receiver(place, systems=a.gps))
+    sim = Simulator(craft, a.wind, radio, hangar.receiver())
     configurator = WebConfigurator(os.path.join(a.dir, 'configurator'), hb.uart_port(2),
                                    lambda: sim.fw.ready and not sim.fw.exited, gui.port + 1, a.configurator)
     configurator.start()
