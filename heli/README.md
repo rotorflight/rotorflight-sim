@@ -21,6 +21,7 @@ library is used.
 | `wind.py` | steady wind and Dryden turbulence as the air velocity (`--wind`, `--gust`) |
 | `servos.py` | servo speed, deadband and lag between the pulses and the swash (`--servos`) |
 | `configs.py` | load a real CLI dump (`--dump`), minus board, radio and sensor-alignment settings |
+| `settings.py` | carries a heli's stored settings over to another firmware (`../tests/settings_check.py`) |
 
 ## Run
 
@@ -226,7 +227,7 @@ opens `http://127.0.0.1:5780/`.
 - **Configurator** opens the Rotorflight Configurator in a tab of its own, connected to the
   flight controller of the heli. The firmware is the real one: what is saved there, with
   "Save and Reboot" as on the bench, stays with this heli in `work/<heli>/` until **Restore
-  original settings** (or `--fresh`). One simulator uses `work/` at a time; a second one needs its
+  original settings** (or `--fresh`), with a new firmware too. One simulator uses `work/` at a time; a second one needs its
   own `--dir`.
 - **Controller** sets up a radio on USB (joystick mode) or a gamepad: step by step (it finds the
   sticks and switches and calibrates their travel) or every control on its own, with direction,

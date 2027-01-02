@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""
+Checks that a heli keeps its settings when the firmware changes (heli/settings.py), against a
+real SITL:
+
+    python3 tests/settings_check.py <rotorflight_SITL.elf> [<another rotorflight_SITL.elf>]
+
+Without another one it is the same with a byte behind it, and the store is taken away from it: it
+starts with its defaults, as a firmware does that cannot read the store. Takes half a minute.
+"""
+import os
+import shutil
+import sys
+import tempfile
+from types import SimpleNamespace
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, 'heli'))
+import fly  # noqa: E402
+import settings  # noqa: E402
+
+CHANGED = ['profile 0', 'set pitch_p_gain = 77', 'profile 1', 'set pitch_p_gain = 33', 'set gov_headspeed = 1555',
+           'rateprofile 1', 'set roll_rc_rate = 33', 'set name = MY HELI', 'aux 3 0 3 1500 2100 0 0', 'profile 2']
+
+
+class Forgetful(settings.Keeper):
+    """With a new firmware that cannot read the store of the old one."""
+    unread = True
+
+    def dump(self, elf):
+        if elf == self.fw.elf and self.unread:
+            self.unread = False
+            os.remove(os.path.join(self.fw.rundir, 'eeprom.bin'))
+            self.fw._launch('defaults', False)
+            self.fw.proc.wait(30)
+            self.fw.log.close()
+        return super().dump(elf)
+
+
+def main():
+    elf, failed = os.path.abspath(sys.argv[1]), []
+
+    def check(what, ok, detail=''):
+        print('%s settings: %s%s' % ('PASS' if ok else 'FAIL', what, ' (%s)' % detail if detail else ''), flush=True)
+        if not ok:
+            failed.append(what)
+
+    with tempfile.TemporaryDirectory(prefix='settings-check-', ignore_cleanup_errors=True) as folder:
+        other, work = os.path.join(folder, 'other.elf'), os.path.join(folder, 'work')
+        shutil.copy(sys.argv[2] if len(sys.argv) > 2 else elf, other)
+        with open(other, 'ab') as f:
+            f.write(b'\0')
+        a = SimpleNamespace(dir=work, gps=None, servos='ideal', gyro_chip=None, vibration=None, headspeed=None, cli=[])
+
+        def boot(elf, keeper=settings.Keeper):
+            fw = fly.Craft('fbl700', fly.HELIS['fbl700'], elf, a).fw
+            fly.Keeper = keeper
+            fw._boot()
+            fw.close()
+            check('the heli is ready with %s' % os.path.basename(elf), fw.ready and not fw.error, fw.error or '')
+            return fw
+
+        def stored(fw):
+            return settings.parse(settings.Keeper(fw).dump(fw.elf))
+
+        fw = boot(elf)
+        fw._cli(CHANGED)
+        mine = stored(fw)
+        wanted = [s for s in settings.parse('\n'.join(CHANGED)) if s[0] != s[1]]
+        here = {line for _, line in mine}
+        check('the changes are stored', all(line in here for _, line in wanted))
+
+        fw = boot(other, Forgetful)
+        lost = settings.missing(mine, stored(fw))
+        if len(sys.argv) > 2:
+            lost = [s for s in lost if s[1] in CHANGED]
+        check('another firmware has all of them', not lost, ', '.join(line for _, line in lost[:5]))
+        check('and the same profile selected', [s for s in stored(fw) if s[0] == s[1]][-2:] == [s for s in mine if s[0] == s[1]][-2:])
+        rundir = fw.rundir
+        check('they are kept as text', os.path.isfile(os.path.join(rundir, 'settings.txt')))
+        check('only the firmware in use is kept', os.listdir(os.path.join(work, 'elf')) == [settings.firmware_id(other) + '.elf'])
+        before = os.stat(os.path.join(rundir, 'config.log')).st_mtime_ns
+        fw = boot(elf)
+        if len(sys.argv) < 3:
+            check('a store that can be read is left alone', os.stat(os.path.join(rundir, 'config.log')).st_mtime_ns == before)
+        check('back with the first one they are all there', not [s for s in settings.missing(mine, stored(fw)) if len(sys.argv) < 3 or s[1] in CHANGED])
+
+        # interrupted on the way to another firmware, which has its defaults in the store by then
+        os.replace(os.path.join(rundir, 'eeprom.bin'), os.path.join(rundir, 'eeprom.old'))
+        fw = boot(elf)
+        check('interrupted, then back with the first one: still there',
+              not [s for s in settings.missing(mine, stored(fw)) if len(sys.argv) < 3 or s[1] in CHANGED])
+        check('and nothing is left of it', not os.path.exists(os.path.join(rundir, 'eeprom.old')))
+
+        # no copy of the firmware that wrote them: nothing can read them any more
+        shutil.rmtree(os.path.join(work, 'elf'))
+        fw = boot(other, Forgetful)
+        there = {line for _, line in stored(fw)}
+        check('without the old firmware: the original settings, not the defaults',
+              'aux 0 0 0 1700 2100 0 0' in there and 'set gov_mode = ELECTRIC' in there and 'set name = MY HELI' not in there)
+        check('and the store that nothing could read is kept', os.path.isfile(os.path.join(rundir, 'eeprom.unread')))
+    print('%d failed' % len(failed))
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

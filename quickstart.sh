@@ -4,7 +4,8 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/rotorflight/rotorflight-sim/master/quickstart.sh | bash
 #
-# Run it again to update and fly. On Windows use quickstart.ps1, which runs this script.
+# Run it again to update and fly: everything it got is brought up to date, and every heli keeps
+# its settings (heli/settings.py). On Windows use quickstart.ps1, which runs this script.
 #
 # It gets this repository (into ~/rotorflight-sim, unless the script is started from a
 # checkout), the firmware and PyPy, and compiles the firmware for the PC (SITL). All of it
@@ -75,8 +76,29 @@ get_simulator() {
     elif [ "$UPDATE" = 1 ] && [ "$(git -C "$SIM" symbolic-ref -q --short HEAD 2>/dev/null)" = master ]; then
         # any other branch is somebody's work: left alone
         say "Updating the simulator"
+        local before
+        before=$(git -C "$SIM" rev-parse HEAD)
         git -C "$SIM" pull --ff-only || warn "not updated, using the simulator as it is"
+        # a new version of this script knows what the new version needs: it takes over, once
+        if [ -z "${QUICKSTART_UPDATED:-}" ] && ! git -C "$SIM" diff --quiet "$before" HEAD -- quickstart.sh; then
+            echo "Going on with the new quickstart.sh"
+            QUICKSTART_UPDATED=1 exec bash "$SIM/quickstart.sh" --dir "$SIM" ${ARGS[@]+"${ARGS[@]}"}
+        fi
     fi
+}
+
+# fly.py carries the settings of the helis over to a new firmware, if it has the one that wrote
+# them. It keeps that one itself, but did not always: what is there now goes to where it looks.
+keep_firmware() {
+    local id heli
+    [ -f "$ELF" ] || return 0
+    id=$(sha1sum < "$ELF" | cut -c 1-12)
+    for heli in "$WORK"/*/; do
+        [ -f "$heli/configured" ] && [ ! -f "$heli/firmware" ] || continue
+        mkdir -p "$WORK/elf"
+        cp -p "$ELF" "$WORK/elf/$id.elf"
+        echo "$id" > "$heli/firmware"
+    done
 }
 
 get_firmware() {
@@ -98,6 +120,31 @@ get_firmware() {
     git -C "$FW" log -1 --format='%h %s (%cs)'
 }
 
+# Windows: the compiler that the firmware's makefile names, another one if it names another
+get_compiler() {
+    local gcc="$FW/tools/mingw64" wanted
+    wanted=$(sed -n 's/^MINGW_SDK_URL *:= *//p' "$FW/make/tools.mk" | tr -d '\r')
+    if [ -f "$gcc/.complete" ]; then
+        [ -s "$gcc/.complete" ] || echo "$wanted" > "$gcc/.complete"      # from before this was noted
+        [ "$(cat "$gcc/.complete")" != "$wanted" ] || return 0
+        [ "$UPDATE" = 1 ] || return 0
+    fi
+    say "Getting the compiler (220 MB)"
+    rm -rf "$gcc.old"
+    [ ! -f "$gcc/.complete" ] || mv "$gcc" "$gcc.old"
+    rm -rf "$gcc"
+    if make "$@" mingw_sdk_install; then
+        echo "$wanted" > "$gcc/.complete"
+    elif [ -d "$gcc.old" ]; then
+        rm -rf "$gcc"
+        mv "$gcc.old" "$gcc"
+        warn "could not get the new compiler, using the one that is there"
+    else
+        die "could not get the compiler"
+    fi
+    rm -rf "$gcc.old" "$FW"/downloads/winlibs-*.zip
+}
+
 build_firmware() {
     # The makefile wants the ARM compiler's folder to exist for every target, but the SITL is
     # built with the PC's own: any folder does, and saves the download.
@@ -105,13 +152,7 @@ build_firmware() {
     # JFLAG: the makefile calls itself with that many jobs, whatever -j says.
     local options=(-C "$FW" --no-print-directory TARGET=SITL ARM_SDK_DIR=. EXTRA_FLAGS=-w "JFLAG=-j $(nproc)")
 
-    if [ "$WINDOWS" = 1 ] && [ ! -f "$FW/tools/mingw64/.complete" ]; then
-        say "Getting the compiler (220 MB)"
-        rm -rf "$FW/tools/mingw64"
-        make "${options[@]}" mingw_sdk_install
-        touch "$FW/tools/mingw64/.complete"
-        rm -f "$FW"/downloads/winlibs-*.zip
-    fi
+    [ "$WINDOWS" = 0 ] || get_compiler "${options[@]}"
 
     say "Compiling the firmware"
     make "${options[@]}" \
@@ -119,9 +160,26 @@ build_firmware() {
     [ -f "$ELF" ] || die "the build left no $ELF"
 }
 
+# Puts $archive of $platform into work/pypy, in the place of another one only once it is complete
+fetch_pypy() {
+    local sha=PYPY_SHA_$platform tmp="$WORK/pypy.tmp"
+    say "Getting PyPy (40 MB)"
+    rm -rf "$tmp"
+    mkdir -p "$tmp"
+    curl -fL --retry 3 --progress-bar -o "$tmp/$archive" "https://downloads.python.org/pypy/$archive" || return 1
+    echo "${!sha}  $tmp/$archive" | sha256sum -c --quiet - || die "$archive is damaged, please try again"
+    case "$archive" in
+        *.zip) unzip -q "$tmp/$archive" -d "$tmp" || die "could not unpack $archive" ;;
+        *)     tar -xzf "$tmp/$archive" -C "$tmp" || die "could not unpack $archive" ;;
+    esac
+    rm -rf "$WORK/pypy"
+    mv "$tmp/$PYPY-$platform" "$WORK/pypy" || die "could not replace $WORK/pypy"
+    rm -rf "$tmp"
+}
+
 # The simulator runs on any Python 3, but PyPy is twice as fast; fly.py looks for it in work/pypy
 get_pypy() {
-    local platform sha archive tmp="$WORK/pypy.tmp" exe=bin/pypy3
+    local platform archive there exe=bin/pypy3
     if [ "$WINDOWS" = 1 ]; then
         platform=win64 archive=$PYPY-win64.zip exe=pypy3.exe
     else
@@ -133,19 +191,13 @@ get_pypy() {
         archive=$PYPY-$platform.tar.gz
     fi
     if [ ! -f "$WORK/pypy/$exe" ]; then
-        say "Getting PyPy (40 MB)"
-        sha=PYPY_SHA_$platform
-        rm -rf "$tmp"
-        mkdir -p "$tmp"
-        curl -fL --retry 3 --progress-bar -o "$tmp/$archive" "https://downloads.python.org/pypy/$archive" \
-            || { [ "$WINDOWS" = 0 ] || die "could not download PyPy"; warn "could not download PyPy"; return; }
-        echo "${!sha}  $tmp/$archive" | sha256sum -c --quiet - || die "$archive is damaged, please try again"
-        case "$archive" in
-            *.zip) unzip -q "$tmp/$archive" -d "$tmp" ;;
-            *)     tar -xzf "$tmp/$archive" -C "$tmp" ;;
-        esac
-        mv "$tmp/$PYPY-$platform" "$WORK/pypy"
-        rm -rf "$tmp"
+        fetch_pypy || { [ "$WINDOWS" = 0 ] || die "could not download PyPy"; warn "could not download PyPy"; return; }
+    elif [ "$UPDATE" = 1 ]; then
+        # nothing if it does not run here: another one would not either
+        there=$("$WORK/pypy/$exe" -c 'import sys; print("pypy%d.%d-v%d.%d.%d" % (sys.version_info[:2] + sys.pypy_version_info[:3]))' 2>/dev/null | tr -d '\r') || there=""
+        if [ -n "$there" ] && [ "$there" != "$PYPY" ]; then
+            fetch_pypy || warn "could not download the new PyPy, using the one that is there"
+        fi
     fi
     # it can be there and not run: the C++ runtime on Windows, an old or a musl libc on Linux
     if "$WORK/pypy/$exe" -c 'import ctypes, socket' 2>/dev/null; then
@@ -160,16 +212,16 @@ get_pypy() {
 
 main() {
     local here="" start=1
-    SIM="" FIRMWARE="" UPDATE=1 WINDOWS=0 PYTHON="" FLY_ARGS=()
+    SIM="" FIRMWARE="" UPDATE=1 WINDOWS=0 PYTHON="" FLY_ARGS=() ARGS=()
 
     while [ $# -gt 0 ]; do
         case "$1" in
             --dir)       SIM=${2:?--dir needs a folder}; shift 2 ;;
-            --firmware)  FIRMWARE=${2:?--firmware needs a branch or tag}; shift 2 ;;
+            --firmware)  FIRMWARE=${2:?--firmware needs a branch or tag}; ARGS+=("$1" "$2"); shift 2 ;;
             --no-update) UPDATE=0; shift ;;
-            --no-start)  start=0; shift ;;
+            --no-start)  start=0; ARGS+=("$1"); shift ;;
             -h|--help)   usage; return ;;
-            *)           FLY_ARGS+=("$1"); shift ;;
+            *)           FLY_ARGS+=("$1"); ARGS+=("$1"); shift ;;
         esac
     done
 
@@ -196,6 +248,7 @@ main() {
 
     get_simulator
     mkdir -p "$WORK"
+    keep_firmware
     get_firmware
     build_firmware
     get_pypy

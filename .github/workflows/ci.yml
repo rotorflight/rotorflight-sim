@@ -204,6 +204,10 @@ jobs:
     - name: Start again without updates
       run: ${{ matrix.command }} ${{ matrix.offline }} --no-browser --seconds 5 --heli bo105_200
 
+    - name: Another firmware keeps the settings
+      shell: bash
+      run: $(command -v python3 || command -v python) tests/settings_check.py work/firmware/obj/main/rotorflight_SITL.elf
+
   profile-switch:
 
     # rotorflight-firmware#586: the OMP M7R's downshift from its 2000 rpm profile to its

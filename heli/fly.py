@@ -47,6 +47,7 @@ from obstacles import Collider, HARD_LANDING, Obstacles, read_field, solids_of  
 from physical import read_airframe                        # noqa: E402
 from sensors import Sensors                                   # noqa: E402
 from servos import Servos, TYPES as SERVO_TYPES               # noqa: E402
+from settings import Keeper                                   # noqa: E402
 from swash import Swash                                       # noqa: E402
 from web_configurator import SOURCE as CONFIGURATOR, WebConfigurator   # noqa: E402
 from wind import Wind                                         # noqa: E402
@@ -233,7 +234,7 @@ class Firmware:
     def forget(self):
         """Back to the heli's original settings at the next boot. Only this tool's own marker
         and the SITL's store go: the blackbox flash stays."""
-        for name in ('configured', 'eeprom.bin', 'radio', 'gps'):
+        for name in ('configured', 'eeprom.bin', 'eeprom.old', 'firmware', 'radio', 'gps'):
             if os.path.exists(os.path.join(self.rundir, name)):
                 os.remove(os.path.join(self.rundir, name))
 
@@ -246,8 +247,12 @@ class Firmware:
     def _boot(self):
         try:
             self.close()
-            if not os.path.isfile(self.configured):
+            keeper = Keeper(self)
+            if os.path.isfile(self.configured):
+                keeper.carry_over()
+            else:
                 self._configure()
+                keeper.sign()
             if self.with_gps and not self.gps_configured:
                 self._configure_gps()
             if self.radio_rate and self.radio_rate != self.radio_configured:
@@ -301,17 +306,23 @@ class Firmware:
 
     def _configure(self):
         """First flight in this directory: defaults, then the heli's settings by CLI."""
-        self._launch('defaults', False)
-        self.proc.wait(30)
-        self.log.close()
-        self._cli(self.commands)
+        self.set_up(self.commands)
         with open(self.configured, 'w') as f:
             f.write('\n'.join(self.commands) + '\n')
 
-    def _cli(self, commands):
+    def set_up(self, commands, quiet=False):
+        """The firmware's defaults with these commands, instead of what is stored."""
+        if os.path.exists(os.path.join(self.rundir, 'eeprom.bin')):
+            os.remove(os.path.join(self.rundir, 'eeprom.bin'))
+        self._launch('defaults', False)
+        self.proc.wait(30)
+        self.log.close()
+        self._cli(commands, quiet)
+
+    def _cli(self, commands, quiet=False):
         self._start('config', False)
         hb.cli(hb.uart_port(1), commands + ['save'])
-        for ln in hb.cli.rejected:
+        for ln in () if quiet else hb.cli.rejected:
             print('CLI rejected:', ln.strip())
         self.proc.wait(15)                # save reboots
         self.log.close()
