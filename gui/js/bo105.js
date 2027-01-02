@@ -223,7 +223,7 @@ export function buildBo105(heli, at) {
   add(across(upright([[-0.940, 0.486], [-0.948, 0.508], [-0.962, 0.520], [-1.000, 0.520], [-1.004, 0.505], [-1.000, 0.486]]), [], 0.0128),
     painted(null, { color: colors[1] }), at(0, 0, 0.4));
   add(tube([at(-0.895, 0, 0.292), at(-0.925, 0, 0.250), at(-0.965, 0, 0.236)], 0.0035, 20, 8), m.plastic);
-  add(cylinder(0.018, 0.026, "x", 28), m.anodised, at(-0.974, 0, 0.462));
+  add(cylinder(0.018, 0.026, "x", 28), m.anodised, at(t.x, 0, t.z + frame.lift));
 
   // Stabilizer, its end plates outwards of it
   add(plate([[-0.735, 0.196], [-0.735, -0.196], [-0.820, -0.196], [-0.820, 0.196]], [], 0.009, 0.001).rotateX(-Math.PI / 2).rotateY(Math.PI / 2), white, at(0, 0, 0.330));
