@@ -47,7 +47,7 @@ from obstacles import Collider, HARD_LANDING, Obstacles, read_field, solids_of  
 from physical import read_airframe                        # noqa: E402
 from sensors import Sensors                                   # noqa: E402
 from servos import Servos, TYPES as SERVO_TYPES               # noqa: E402
-from settings import Keeper                                   # noqa: E402
+from settings import Keeper, parse                            # noqa: E402
 from swash import Swash                                       # noqa: E402
 from web_configurator import SOURCE as CONFIGURATOR, WebConfigurator   # noqa: E402
 from wind import Wind                                         # noqa: E402
@@ -270,9 +270,12 @@ class Firmware:
                 self.radio.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                 self.radio.setblocking(False)
             if self.with_gps and self.gps_provider != 'MSP':
-                self.gps = socket.create_connection(('127.0.0.1', hb.uart_port(4)), timeout=3)
-                self.gps.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                self.gps.setblocking(False)
+                try:
+                    self.gps = socket.create_connection(('127.0.0.1', hb.uart_port(4)), timeout=3)
+                    self.gps.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                    self.gps.setblocking(False)
+                except OSError:               # somebody has turned the port off
+                    print('GPS: the receiver is not connected, UART4 is off in the firmware')
             self.boots += 1
             self.ready = not self.stopping
         except Stopped:
@@ -328,8 +331,17 @@ class Firmware:
         self.log.close()
 
     def _configure_gps(self):
-        """Once for a firmware: what the pilot changes about it afterwards stays. Another one may
-        not be able to drive a receiver, or has not kept the settings of its port."""
+        """Once for a firmware, as another one may not be able to drive a receiver. What the pilot
+        has changed about it stays, unless the firmware ends with that."""
+        if self._gps_changed():
+            self._start('gps', False)
+            gnss.provider_for(hb.uart_port(4))
+            ended = self._ended_itself()
+            self._end()
+            if not ended:
+                self._note_gps(self.gps_provider)
+                return
+            print('GPS: this firmware does not run with the GPS settings that were changed, they are the original ones again')
         self._cli(gnss.firmware_commands())
         self._start('gps', False)
         provider = gnss.provider_for(hb.uart_port(4))
@@ -337,6 +349,23 @@ class Firmware:
         if provider != 'UBLOX':
             print('GPS: this firmware cannot drive a receiver on a serial port, it gets the position over MSP')
             self._cli(gnss.firmware_commands(provider))
+        self._note_gps(provider)
+
+    def _gps_changed(self):
+        """Whether the pilot has other GPS settings than the ones made here for the last firmware."""
+        if self.gps_provider is None:
+            return False
+        stored = {line for _, line in parse(Keeper(self).dump(self.elf))}
+        return not stored.issuperset(gnss.firmware_commands(self.gps_provider))
+
+    def _ended_itself(self, patience=1.0):
+        try:
+            self.proc.wait(patience)
+        except subprocess.TimeoutExpired:
+            return False
+        return True
+
+    def _note_gps(self, provider):
         with open(self.gps_file, 'w', encoding='utf-8') as f:
             f.write('%s\n%s\n' % (provider, self.firmware_id))
 

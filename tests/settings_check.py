@@ -52,8 +52,9 @@ def main():
             f.write(b'\0')
         a = SimpleNamespace(dir=work, gps=None, servos='ideal', gyro_chip=None, vibration=None, headspeed=None, cli=[])
 
-        def boot(elf, keeper=settings.Keeper):
+        def boot(elf, keeper=settings.Keeper, gps=False):
             fw = fly.Craft('fbl700', fly.HELIS['fbl700'], elf, a).fw
+            fw.with_gps = gps
             fly.Keeper = keeper
             fw._boot()
             fw.close()
@@ -126,6 +127,32 @@ def main():
         check('without the old firmware: the original settings, not the defaults',
               'aux 0 0 0 1700 2100 0 0' in there and 'set gov_mode = ELECTRIC' in there and 'set name = MY HELI' not in there)
         check('and the store that nothing could read is kept', os.path.isfile(os.path.join(rundir, 'eeprom.unread')))
+
+        # the GPS: fly.py sets it up once for every firmware, but not over what somebody changed
+        a.dir = os.path.join(folder, 'gps')
+
+        def gps_lines(fw):
+            return {line for _, line in stored(fw)} & {*fly.gnss.firmware_commands(fw.gps_provider), *off}
+        off = ['feature -GPS', 'serial 3 0 115200 57600 0 115200']
+        fw = boot(elf, gps=True)
+        made = set(fly.gnss.firmware_commands(fw.gps_provider))
+        check('the GPS is set up', made <= gps_lines(fw), fw.gps_provider)
+        fw = boot(other, gps=True)
+        check('with another firmware, too', set(fly.gnss.firmware_commands(fw.gps_provider)) <= gps_lines(fw), fw.gps_provider)
+        fw._cli(off)
+        before = stored(fw)
+        fw = boot(elf, gps=True)
+        check('a GPS that somebody turned off stays off', fw.gps_configured and 'feature GPS' not in gps_lines(fw)
+              and off[1] in gps_lines(fw), ', '.join(sorted(gps_lines(fw))))
+        check('and nothing else changed', len(sys.argv) > 2 or not settings.missing(before, stored(fw)))
+
+        # back to the original settings: what was set up for the radio and the GPS is gone as well
+        shutil.rmtree(os.path.join(a.dir, 'elf'))
+        with open(os.path.join(fw.rundir, 'radio'), 'w') as f:
+            f.write('1000\n')
+        fw = boot(other, Forgetful, gps=True)
+        check('after a fresh start the GPS is set up again', set(fly.gnss.firmware_commands(fw.gps_provider)) <= gps_lines(fw))
+        check('and the radio will be', fw.radio_configured is None)
     print('%d failed' % len(failed))
     return 1 if failed else 0
 
