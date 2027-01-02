@@ -268,9 +268,9 @@ More about them:
   2.3 does not support 4.7.
 - `fbl700`, `fbl500`, `bo105_700` and `bo105_500` are physical models. The page draws them from the same airframe files,
   and their servos, swashplate, links, blades and tail move with the firmware's outputs. The
-  two 200s have airframe files for the drawing only, and the Bo 105 (200) a modelled body
-  (`../gui/assets/README.md`); the other fitted helis are drawn as
-  the one of these that is closest, at their size.
+  two 200s have airframe files for the drawing only. All three Bo 105 wear the same modelled body
+  (`../gui/assets/README.md`). The other fitted helis are drawn as the one of these that is
+  closest, at their size.
 - The FBL 500 is put together from values typical of its class, on the 700's layout. It has not
   been checked against logs of a 500.
 - The two 200s have the weights of the real ones: 372 g, and 653 g as a Bo 105 with a 3S 750 mAh
