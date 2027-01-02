@@ -717,7 +717,7 @@ class Simulator:
 
 def warm_up(heli):
     """PyPy compiles what runs often, and is slow until it has: fly a copy of the heli through
-    spool-up, take-off and stick movements, twice, while the firmware boots. A generator, so
+    spool-up, take-off and stick movements, twice, before the firmware boots. A generator, so
     the page gets its states in between."""
     for _ in range(2):
         h = copy.deepcopy(heli)
@@ -738,11 +738,12 @@ def show(sim, gui, *state):
 
 
 def boot(sim, gui):
-    """Start the firmware, and get the model up to speed meanwhile."""
-    sim.fw.boot()
+    """Get the model up to speed, then start the firmware. Not both at once, which would save a
+    second: PyPy 8.1.1 crashes at times if it compiles the model while the firmware's thread runs."""
     if sys.implementation.name == 'pypy':
         for _ in warm_up(sim.heli):
             show(sim, gui, 'boot', 1.0, True)
+    sim.fw.boot()
 
 
 def fly(sim, gui, hangar, seconds=None):
