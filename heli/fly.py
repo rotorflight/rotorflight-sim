@@ -317,7 +317,8 @@ class Firmware:
         self.log.close()
 
     def _configure_gps(self):
-        """Once: what the pilot changes about it afterwards stays."""
+        """Once for a firmware: what the pilot changes about it afterwards stays. Another one may
+        not be able to drive a receiver, or has not kept the settings of its port."""
         self._cli(gnss.firmware_commands())
         self._start('gps', False)
         provider = gnss.provider_for(hb.uart_port(4))
@@ -325,8 +326,8 @@ class Firmware:
         if provider != 'UBLOX':
             print('GPS: this firmware cannot drive a receiver on a serial port, it gets the position over MSP')
             self._cli(gnss.firmware_commands(provider))
-        with open(self.gps_file, 'w') as f:
-            f.write(provider + '\n')
+        with open(self.gps_file, 'w', encoding='utf-8') as f:
+            f.write('%s\n%s\n' % (provider, self.firmware_id))
 
     @property
     def gps_file(self):
@@ -335,16 +336,22 @@ class Firmware:
     @property
     def gps_configured(self):
         """Whether the stored settings are for the GPS receiver, and for what this firmware can do."""
-        return self.gps_provider == 'UBLOX' or (
-            self.gps_provider is not None and os.path.getmtime(self.elf) < os.path.getmtime(self.gps_file))
+        return self._gps_line(0) is not None and self._gps_line(1) == self.firmware_id
+
+    @property
+    def firmware_id(self):
+        return '%s %d' % (os.path.abspath(self.elf), os.stat(self.elf).st_mtime_ns)
 
     @property
     def gps_provider(self):
         """What the firmware was set up to get the position from; None: not yet."""
+        return self._gps_line(0)
+
+    def _gps_line(self, n):
         try:
-            with open(self.gps_file) as f:
-                return f.read().strip()
-        except OSError:
+            with open(self.gps_file, encoding='utf-8') as f:
+                return f.read().splitlines()[n]
+        except (OSError, IndexError):
             return None
 
     @property

@@ -15,6 +15,9 @@ const shape = (name, attributes, text) => {
   return node;
 };
 
+const satellites = (data) => data.sats.map(([system, number, elevation, azimuth, cn0, state, blocked, echo]) => (
+  { name: LETTER[system] + String(number).padStart(2, "0"), system, number, elevation, azimuth, cn0, state, blocked, echo }));
+
 export class GpsPanel {
   constructor() {
     this.timer = null;
@@ -31,6 +34,17 @@ export class GpsPanel {
         });
       }
     }
+    for (const [id, step] of [["gps-previous", -1], ["gps-next", 1]]) $(id).addEventListener("click", () => this.pick(step));
+  }
+
+  // The next satellite in the order of the bars, those that are not received last
+  pick(step) {
+    const sats = this.data ? satellites(this.data) : [];
+    if (!sats.length) return;
+    sats.sort((a, b) => (a.state === "seen") - (b.state === "seen"));
+    const now = sats.findIndex(({ name }) => name === this.picked);
+    this.picked = sats[now < 0 ? (step > 0 ? 0 : sats.length - 1) : (now + step + sats.length) % sats.length].name;
+    this.draw();
   }
 
   open() {
@@ -56,8 +70,7 @@ export class GpsPanel {
     $("gps-wait").hidden = Boolean(d);
     $("gps-view").hidden = !d;
     if (!d) return;
-    const sats = d.sats.map(([system, number, elevation, azimuth, cn0, state, blocked, echo]) => (
-      { name: LETTER[system] + String(number).padStart(2, "0"), system, number, elevation, azimuth, cn0, state, blocked, echo }));
+    const sats = satellites(d);
     const received = sats.filter(({ state }) => state !== "seen").length;
     const mean = sats.reduce((sum, { cn0 }) => sum + cn0, 0) / Math.max(1, received);
     const put = (id, text) => { $(id).textContent = text; };
@@ -75,7 +88,7 @@ export class GpsPanel {
     put("gps-sat", sat ? `${NAME[sat.system]} ${sat.number}: ${STATE[sat.state]}${sat.cn0 ? `, ${sat.cn0.toFixed(0)} dB-Hz` : ""}, `
       + `${sat.elevation.toFixed(0)}° high, ground reflection ${sat.echo} dB`
       + (sat.blocked >= 1 ? `, ${sat.blocked.toFixed(0)} dB lost behind trees or the hut` : "")
-      : "Point at a satellite for its details.");
+      : "Point at a satellite for its details, or step through them.");
   }
 
   drawSky(sats, mask) {

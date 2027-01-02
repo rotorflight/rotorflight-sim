@@ -70,6 +70,39 @@ class Shapes(unittest.TestCase):
         self.assertTrue(disk_hits((4.7, 0, -1), (s, 0, -s), 0.8, post))               # banked 45 deg
         self.assertFalse(disk_hits((4.3, 0, -1), (s, 0, -s), 0.8, post))
 
+    def test_disk_under_the_roof(self):
+        """It closes in on the eave slowly: 0.27 m of it are inside."""
+        self.assertTrue(disk_hits((14, 47.1, -3), UP, 0.79, ROOF))
+
+    def test_disk_close_to_something_round(self):
+        post, side = Cylinder('post', (0, 0, -3), (0, 0, 3), 3.0), (0.0, 1.0, 0.0)
+        self.assertFalse(disk_hits((0.3, 3.02, 0), side, 0.79, post))
+        self.assertTrue(disk_hits((0.3, 3.005, 0), side, 0.79, post))
+
+    def test_disk_against_its_points(self):
+        rng, hits, misses = random.Random(3), 0, 0
+        for _ in range(400):
+            s = rng.choice(SOLIDS)
+            centre = [rng.uniform(s.box[2 * i] - 1, s.box[2 * i + 1] + 1) for i in range(3)]
+            n = [rng.gauss(0, 1) for _ in range(3)]
+            n = [v / math.hypot(*n) for v in n]
+            a = [n[1], -n[0], 0.0]
+            a = [v / math.hypot(*a) for v in a]
+            b = [n[1] * a[2] - n[2] * a[1], n[2] * a[0] - n[0] * a[2], n[0] * a[1] - n[1] * a[0]]
+            gap = math.inf
+            for r in range(17):
+                for k in range(48 if r else 1):
+                    u, v = 0.05 * r * math.cos(k * math.pi / 24), 0.05 * r * math.sin(k * math.pi / 24)
+                    p = [centre[i] + u * a[i] + v * b[i] for i in range(3)]
+                    gap = min(gap, math.dist(p, s.closest(p)))
+            if gap < 1e-9:
+                hits += 1
+                self.assertTrue(disk_hits(centre, n, 0.8, s), (s.name, centre, n))
+            elif gap > 0.08:                             # the points are 0.1 m apart at most
+                misses += 1
+                self.assertFalse(disk_hits(centre, n, 0.8, s), (s.name, centre, n))
+        self.assertGreater(min(hits, misses), 50)
+
 
 class Field(unittest.TestCase):
 
@@ -93,6 +126,8 @@ class Field(unittest.TestCase):
             near = [s for s in SOLIDS if math.dist(s.closest(pos), pos) < 1.5]
             found += bool(near)
             self.assertLessEqual({id(s) for s in near}, {id(s) for s in field.near(pos, 1.5)})
+            near = [s for s in SOLIDS if math.dist(s.closest(pos), pos) < 6.0]        # of a large heli
+            self.assertLessEqual({id(s) for s in near}, {id(s) for s in field.near(pos, 6.0)})
         self.assertGreater(found, 50)
 
 
@@ -140,6 +175,17 @@ class OnThings(unittest.TestCase):
         along, right = FIELD['tables']['at'][0]
         self.drop('fbl700', along, right, 2.2)
         self.assertRegex(self.knocks[0], r'Hard landing on a table, 5\.\d m/s')
+
+    def test_side_and_top_at_once(self):
+        """The top is hit faster, but that much is a landing; the side is the crash."""
+        q = turned(roll=-0.3)
+        h = load_model('fbl700')
+        h.pos, h.vel, h.q = [-6, 26.646965087, -0.938938620], [0, 2.8, 3.5], q
+        c = Collider(Obstacles(SOLIDS), h, read_airframe('fbl700'))
+        c.look()
+        h.step(0.00025, 0, 0, 0, 0, 0)
+        self.assertGreater(len({hit[1] for hit in h.impact}), 1)
+        self.assertEqual(c.knock(), 'Flew into a table')
 
 
 class Crashes(unittest.TestCase):

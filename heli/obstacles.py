@@ -149,17 +149,22 @@ class Cylinder:
 
 
 def disk_hits(centre, normal, radius, solid):
-    """Whether a flat disk (a rotor) reaches into a solid: from one to the closest point of the
-    other, back and forth, ends at a point of both if there is one."""
-    p = centre
-    gap = math.inf
-    for _ in range(16):
+    """Whether a flat disk (a rotor) comes within TOUCH of a solid: from one to the closest point
+    of the other, back and forth, ends at a point of both if there is one. If not, the solid is
+    soon all behind the plane through its closest point, and the disk all in front of it. Each
+    step starts a bit ahead, in the direction of the last one: along a round solid that takes
+    a tenth of the steps."""
+    p = last = centre
+    for step in range(200):                      # 150 at most in 60000 random cases, mostly one
+        ahead = step / (step + 3)
+        p, last = tuple(p[i] + ahead * (p[i] - last[i]) for i in range(3)), p
         q = solid.closest(p)
-        last, gap = gap, math.dist(p, q)
-        if gap < TOUCH:
-            return True
-        if last - gap < 1e-4:
-            return False
+        gap = math.dist(p, q)
+        if gap > 1e-9:
+            u = [(q[i] - p[i]) / gap for i in range(3)]
+            rim = radius * math.sqrt(max(0.0, 1.0 - dot(u, normal) ** 2))
+            if dot(centre, u) + rim < dot(q, u) - TOUCH:
+                return False
         d = [q[i] - centre[i] for i in range(3)]
         off = dot(d, normal)
         d = [d[i] - off * normal[i] for i in range(3)]
@@ -168,7 +173,7 @@ def disk_hits(centre, normal, radius, solid):
         p = tuple(centre[i] + k * d[i] for i in range(3))
         if math.dist(p, q) < TOUCH:
             return True
-    return False
+    return True
 
 
 def read_field(path=FIELD):
@@ -226,10 +231,13 @@ class Obstacles:
     def near(self, pos, reach):
         """The solids that something within `reach` of pos may touch."""
         n, e, d = pos
-        if d < self.top:
+        if reach > MARGIN:                       # larger than the cells are made for: a look at all
+            solids = self.solids
+        elif d < self.top:
             return ()
-        reach = min(reach, MARGIN)
-        return [s for s in self.cells.get((math.floor(n / CELL), math.floor(e / CELL)), ())
+        else:
+            solids = self.cells.get((math.floor(n / CELL), math.floor(e / CELL)), ())
+        return [s for s in solids
                 if s.box[0] - reach < n < s.box[1] + reach and s.box[2] - reach < e < s.box[3] + reach
                 and s.box[4] - reach < d < s.box[5] + reach]
 
@@ -262,9 +270,8 @@ class Collider:
 
     def knock(self):
         """(what happened, None) if the body hit something too fast since the last call."""
-        hit, self.heli.impact = self.heli.impact, None
-        if hit:
-            speed, into, solid = hit
+        hits, self.heli.impact = self.heli.impact, []
+        for speed, into, solid in hits:
             if into[2] > 0.7:                            # from above
                 if speed > HARD_LANDING:
                     return 'Hard landing on %s, %.1f m/s' % (solid.name, speed)

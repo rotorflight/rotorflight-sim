@@ -298,6 +298,11 @@ class Protocol(unittest.TestCase):
         f.r.power_on()
         self.assertEqual(f.r.systems, set(gnss.SYSTEMS))
 
+    def test_a_system_it_is_not_made_for_stays_off(self):
+        f = Flight(systems=('GPS',))
+        f.r.feed(f.t, gnss.ubx(6, 0x3E, bytes([0, 40, 40, 1]) + struct.pack('<4BI', 2, 8, 12, 0, 1)))
+        self.assertEqual(f.r.systems, {'GPS'})
+
     def test_rubbish(self):
         f = Flight()
         f.r.feed(0.0, bytes(range(256)) * 8 + b'\xb5\x62\x06\x08\x06\x00broken!!' + gnss.ubx(6, 8, struct.pack('<3H', 100, 1, 1)))

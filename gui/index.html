@@ -101,7 +101,11 @@
       <svg id="gps-sky" viewBox="-150 -146 300 296" role="img" aria-label="The satellites in the sky: the centre is overhead, the rim the horizon"></svg>
       <p id="gps-legend" class="hint"><i class="used"></i>used <i class="locked"></i>received <i class="seen"></i>not received<br>G GPS, E Galileo, C BeiDou, R GLONASS</p>
       <svg id="gps-bars" viewBox="0 0 580 96" role="img" aria-label="Signal strength of each satellite in dB-Hz"></svg>
-      <p id="gps-sat" class="hint"></p>
+      <div id="gps-pick">
+        <button id="gps-previous" aria-label="Previous satellite" title="Previous satellite">‹</button>
+        <button id="gps-next" aria-label="Next satellite" title="Next satellite">›</button>
+        <p id="gps-sat" class="hint"></p>
+      </div>
       <dl>
         <dt>Signal</dt><dd id="gps-signal"></dd>
         <dt title="Dilution of precision: how the geometry of the satellites spreads the errors. Small is good">DOP</dt><dd id="gps-dop"></dd>
