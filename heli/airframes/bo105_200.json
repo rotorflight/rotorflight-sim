@@ -2,12 +2,12 @@
  "description": "Stratos 200 in a Bo 105 fuselage. For the drawing only",
  "notes": [
   "Its physics are fitted from its flight logs (heli/presets/stratos200.json); this file only tells the page how to draw it:",
-  "the body is a model (shape.model: gui/assets/helis/bo105_200.glb), the mechanics and the tail sit where it has room for them.",
+  "the body is a model (shape.model: gui/assets/helis/bo105.glb), the mechanics and the tail sit where it has room for them.",
   "Four blades (1.35 times the area of the bare heli's two, from both hovers), motorized tail. No masses here."
  ],
- "shape": {"scale": 0.2625, "label": "BO 105", "colors": ["#f3f4f6", "#d4231d", "#1f4fa3"], "fuselage": "bo105", "model": "bo105_200", "lift": 0.0228,
+ "shape": {"scale": 0.2625, "label": "BO 105", "colors": ["#f3f4f6", "#d4231d", "#1f4fa3"], "fuselage": "bo105", "model": "bo105", "lift": 0.0228,
            "blade_colors": ["#b4b8bd", "#a9adb3", "#f2b81c", "#b4b8bd", "#3a3d42"], "propeller_colors": ["#f1f1ec", "#f2b81c"], "direct_drive": true, "tail_motor": true},
- "skids": {"x": [0.0769, -0.0145], "y": 0.0538},
+ "skids": {"x": [0.063, -0.042], "y": 0.0562},
  "main_rotor": {"blades": 4, "radius": 0.21, "root": 0.0302, "chord": 0.0142, "hub_z": 0.1205, "collective_deg": 12.0, "cyclic_deg": 12.0},
  "tail_rotor": {"blades": 2, "radius": 0.034, "root": 0.006, "chord": 0.008, "x": -0.2492, "y": -0.0118, "z": 0.1182, "ratio": 1.0, "pitch_deg": 0.0},
  "drive": {"gear_ratio": 1.0},

@@ -41,7 +41,9 @@ export function wearModel(heli, model, at) {
   // Under the canopy: what holds the boom, and the skids' bows through the cabin
   heli.add(cylinder(0.014, 0.300, "z", 20), m.tubeCarbon, at(-0.225, 0, 0.280));
   for (const x of [0.254, -0.036]) heli.add(tube([-0.112, -0.060, 0.060, 0.112].map((y) => at(x, y, Math.abs(y) > 0.1 ? 0.097 : 0.110)), 0.0085, 40, 12), m.plastic);
-  // The status light as the anti-collision beacon on the tail motor
+  // and the skids' tubes behind the rear bow, where the model's end
+  for (const y of [-0.213, 0.213]) heli.add(cylinder(0.012, 0.110, "z", 20), m.plastic, at(-0.110, y, 0.0125));
+  // The status light as the anti-collision beacon on top of the fin
   const t = frame.tail_rotor;
   const top = at(t.x + 0.006, 0, t.z + frame.lift + 0.016);
   heli.add(cylinder(0.007, 0.006, "y", 16), m.plastic, top.clone().add(V(0, 0.003, 0)));

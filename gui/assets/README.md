@@ -21,4 +21,4 @@ Only the body is in them: the mechanics, both rotors and everything that moves c
 
 | File | What | Source |
 |---|---|---|
-| `helis/bo105_200.glb` | the Bo 105 (200) as an air rescue heli; the markings are a texture of their own | contributed by its author for this simulator, under this repository's [licence](../../LICENSE). Its rotors were cut off, one half mirrored, the materials and markings made new, 5 million triangles reduced to 50,000 with the detail in a normal map |
+| `helis/bo105.glb` | the Bo 105 as an air rescue heli, in all three sizes; the markings are a texture of their own, the logo on the door is `../brand/logo.svg` | contributed by its author for this simulator, under this repository's [licence](../../LICENSE). Its rotors were cut off, one half mirrored, the materials and markings made new, 5 million triangles reduced to 50,000 with the detail in a normal map |
