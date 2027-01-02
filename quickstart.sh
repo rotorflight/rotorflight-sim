@@ -16,6 +16,8 @@ set -euo pipefail
 SIM_URL=https://github.com/rotorflight/rotorflight-sim.git
 FIRMWARE_URL=https://github.com/rotorflight/rotorflight-firmware.git
 
+# the compiler for Windows that the first versions of this script got, without noting which one it is
+FIRST_MINGW=https://github.com/brechtsanders/winlibs_mingw/releases/download/13.3.0posix-11.0.1-ucrt-r1/winlibs-x86_64-posix-seh-gcc-13.3.0-mingw-w64ucrt-11.0.1-r1.zip
 PYPY=pypy3.12-v8.1.1          # checksums: https://pypy.org/checksums.html
 PYPY_SHA_linux64=19c877d8afcdf15bd7a05cb757ed7a8ad78a2f974cbbef942c3fc7b1c8586b99
 PYPY_SHA_aarch64=f1841c126cc6c55eac52832c59c54afd62960f8672fc7a25b872ee1756fdf5d7
@@ -120,12 +122,32 @@ get_firmware() {
     git -C "$FW" log -1 --format='%h %s (%cs)'
 }
 
+# Puts folder $1 in the place of $2. What was there stays if that fails.
+replace_folder() {
+    rm -rf "$2.old"
+    [ ! -e "$2.old" ] || return 1
+    [ ! -e "$2" ] || mv "$2" "$2.old" || return 1
+    if ! mv "$1" "$2"; then
+        [ ! -e "$2.old" ] || mv "$2.old" "$2"
+        return 1
+    fi
+    rm -rf "$2.old" || true
+}
+
+# An update of folder $1 was cut off, it has no file $2: back to what was there before
+restore_folder() {
+    [ -e "$1.old/$2" ] && [ ! -e "$1/$2" ] || return 0
+    rm -rf "$1"
+    mv "$1.old" "$1"
+}
+
 # Windows: the compiler that the firmware's makefile names, another one if it names another
 get_compiler() {
     local gcc="$FW/tools/mingw64" wanted
     wanted=$(sed -n 's/^MINGW_SDK_URL *:= *//p' "$FW/make/tools.mk" | tr -d '\r')
+    restore_folder "$gcc" .complete
     if [ -f "$gcc/.complete" ]; then
-        [ -s "$gcc/.complete" ] || echo "$wanted" > "$gcc/.complete"      # from before this was noted
+        [ -s "$gcc/.complete" ] || echo "$FIRST_MINGW" > "$gcc/.complete"
         [ "$(cat "$gcc/.complete")" != "$wanted" ] || return 0
         [ "$UPDATE" = 1 ] || return 0
     fi
@@ -160,20 +182,20 @@ build_firmware() {
     [ -f "$ELF" ] || die "the build left no $ELF"
 }
 
-# Puts $archive of $platform into work/pypy, in the place of another one only once it is complete
+# Puts $archive of $platform into work/pypy, in the place of another one only once it is complete.
+# Fails without touching that one.
 fetch_pypy() {
     local sha=PYPY_SHA_$platform tmp="$WORK/pypy.tmp"
     say "Getting PyPy (40 MB)"
     rm -rf "$tmp"
     mkdir -p "$tmp"
     curl -fL --retry 3 --progress-bar -o "$tmp/$archive" "https://downloads.python.org/pypy/$archive" || return 1
-    echo "${!sha}  $tmp/$archive" | sha256sum -c --quiet - || die "$archive is damaged, please try again"
+    echo "${!sha}  $tmp/$archive" | sha256sum -c --quiet - || { warn "$archive is damaged"; return 1; }
     case "$archive" in
-        *.zip) unzip -q "$tmp/$archive" -d "$tmp" || die "could not unpack $archive" ;;
-        *)     tar -xzf "$tmp/$archive" -C "$tmp" || die "could not unpack $archive" ;;
+        *.zip) unzip -q "$tmp/$archive" -d "$tmp" || { warn "could not unpack $archive"; return 1; } ;;
+        *)     tar -xzf "$tmp/$archive" -C "$tmp" || { warn "could not unpack $archive"; return 1; } ;;
     esac
-    rm -rf "$WORK/pypy"
-    mv "$tmp/$PYPY-$platform" "$WORK/pypy" || die "could not replace $WORK/pypy"
+    replace_folder "$tmp/$PYPY-$platform" "$WORK/pypy" || { warn "could not replace $WORK/pypy"; return 1; }
     rm -rf "$tmp"
 }
 
@@ -190,13 +212,14 @@ get_pypy() {
         esac
         archive=$PYPY-$platform.tar.gz
     fi
+    restore_folder "$WORK/pypy" "$exe"
     if [ ! -f "$WORK/pypy/$exe" ]; then
-        fetch_pypy || { [ "$WINDOWS" = 0 ] || die "could not download PyPy"; warn "could not download PyPy"; return; }
+        fetch_pypy || { [ "$WINDOWS" = 0 ] || die "could not get PyPy, please try again"; warn "could not get PyPy"; return; }
     elif [ "$UPDATE" = 1 ]; then
         # nothing if it does not run here: another one would not either
         there=$("$WORK/pypy/$exe" -c 'import sys; print("pypy%d.%d-v%d.%d.%d" % (sys.version_info[:2] + sys.pypy_version_info[:3]))' 2>/dev/null | tr -d '\r') || there=""
         if [ -n "$there" ] && [ "$there" != "$PYPY" ]; then
-            fetch_pypy || warn "could not download the new PyPy, using the one that is there"
+            fetch_pypy || warn "could not get the new PyPy, using the one that is there"
         fi
     fi
     # it can be there and not run: the C++ runtime on Windows, an old or a musl libc on Linux

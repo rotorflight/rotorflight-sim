@@ -87,10 +87,37 @@ def main():
 
         # interrupted on the way to another firmware, which has its defaults in the store by then
         os.replace(os.path.join(rundir, 'eeprom.bin'), os.path.join(rundir, 'eeprom.old'))
+        shutil.copy(os.path.join(rundir, 'firmware'), os.path.join(rundir, 'firmware.old'))
         fw = boot(elf)
         check('interrupted, then back with the first one: still there',
               not [s for s in settings.missing(mine, stored(fw)) if len(sys.argv) < 3 or s[1] in CHANGED])
         check('and nothing is left of it', not os.path.exists(os.path.join(rundir, 'eeprom.old')))
+
+        # interrupted when the new one was complete, with only the old store still to be removed
+        fw = boot(other, Forgetful)
+        with open(os.path.join(rundir, 'eeprom.old'), 'wb') as f:
+            f.write(b'the old store')
+        with open(os.path.join(rundir, 'firmware.old'), 'w') as f:
+            f.write(settings.firmware_id(elf) + '\n')
+        fw = boot(other)
+        check('interrupted at the very end: the new store stays',
+              not [s for s in settings.missing(mine, stored(fw)) if len(sys.argv) < 3 or s[1] in CHANGED])
+        check('and the old one is gone', not os.path.exists(os.path.join(rundir, 'eeprom.old')))
+        fw = boot(elf)
+
+        # the old firmware is there and does not run: the new one may read a part only, so all is kept
+        class Mute(settings.Keeper):
+            def dump(self, which):
+                if which != self.fw.elf:
+                    raise RuntimeError('does not run')
+                return super().dump(which)
+        fw = boot(other, Mute)
+        check('settings that could not be compared are kept', os.path.isfile(os.path.join(rundir, 'eeprom.unread')))
+        check('with the firmware that can read them',
+              settings.firmware_id(elf) + '.elf' in os.listdir(os.path.join(work, 'elf')))
+        for name in ('eeprom.unread', 'firmware.unread'):
+            os.remove(os.path.join(rundir, name))
+        fw = boot(elf)
 
         # no copy of the firmware that wrote them: nothing can read them any more
         shutil.rmtree(os.path.join(work, 'elf'))

@@ -59,9 +59,14 @@ if (-not (Test-Path "$msys\.complete")) {
 } elseif (-not $NoUpdate -and (Get-Item "$msys\.complete").LastWriteTime -lt (Get-Date).AddDays(-1)) {
     # once a day, the check alone takes seconds. Twice: a new core ends all of MSYS2's programs, pacman too
     Write-Host "`n== Updating MSYS2" -ForegroundColor Cyan
-    & "$msys\usr\bin\env.exe" $shell -c 'pacman -Syuu --noconfirm'
-    & "$msys\usr\bin\env.exe" $shell -c 'pacman -Suu --noconfirm'
-    if ($LASTEXITCODE) { Write-Warning 'MSYS2 was not updated, using it as it is' }
+    & "$msys\usr\bin\env.exe" $shell -c 'pacman -Sy'
+    $current = -not $LASTEXITCODE
+    if ($current) {
+        & "$msys\usr\bin\env.exe" $shell -c 'pacman -Suu --noconfirm'
+        & "$msys\usr\bin\env.exe" $shell -c 'pacman -Suu --noconfirm'
+        $current = -not $LASTEXITCODE
+    }
+    if (-not $current) { Write-Warning 'MSYS2 was not updated, using it as it is' }
     else { (Get-Item "$msys\.complete").LastWriteTime = Get-Date }
 }
 

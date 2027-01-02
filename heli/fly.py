@@ -234,7 +234,7 @@ class Firmware:
     def forget(self):
         """Back to the heli's original settings at the next boot. Only this tool's own marker
         and the SITL's store go: the blackbox flash stays."""
-        for name in ('configured', 'eeprom.bin', 'eeprom.old', 'firmware', 'radio', 'gps'):
+        for name in ('configured', 'eeprom.bin', 'eeprom.old', 'firmware.old', 'firmware', 'radio', 'gps'):
             if os.path.exists(os.path.join(self.rundir, name)):
                 os.remove(os.path.join(self.rundir, name))
 

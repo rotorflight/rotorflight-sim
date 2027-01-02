@@ -8,8 +8,9 @@ the arm switch are gone. So a copy of the firmware that wrote a store is kept be
 one says what is set (`dump all`), and what the new one does not find in the store is given to
 it by CLI.
 
-In <dir>/<heli>: settings.txt is that dump, eeprom.old the store as it was (only until the new
-one is complete), eeprom.unread one that no firmware at hand could read.
+In <dir>/<heli>: settings.txt is that dump. eeprom.old is the store as it was, only until the new
+one is complete, and firmware.old names what wrote it. eeprom.unread is a store that could not be
+dumped, and firmware.unread the firmware that could, if there is a copy of it.
 """
 import hashlib
 import os
@@ -90,13 +91,16 @@ class Keeper:
     def _elf(self, name):
         return os.path.join(self.elves, name + '.elf')
 
-    @property
-    def written_by(self):
+    def _note(self, name):
         try:
-            with open(self._path('firmware')) as f:
-                return f.read().strip()
+            with open(self._path(name)) as f:
+                return f.read().strip() or None
         except OSError:
             return None
+
+    @property
+    def written_by(self):
+        return self._note('firmware')
 
     def sign(self):
         """The store is this firmware's: keep a copy of it, and none that no heli needs any more."""
@@ -110,11 +114,12 @@ class Keeper:
             f.write(mine + '\n')
         parent, used = os.path.dirname(self.fw.rundir), set()
         for heli in os.listdir(parent):
-            try:
-                with open(os.path.join(parent, heli, 'firmware')) as f:
-                    used.add(f.read().strip() + '.elf')
-            except OSError:
-                pass
+            for note in ('firmware', 'firmware.unread'):
+                try:
+                    with open(os.path.join(parent, heli, note)) as f:
+                        used.add(f.read().strip() + '.elf')
+                except OSError:
+                    pass
         for name in os.listdir(self.elves):
             if name.endswith('.elf') and name not in used:
                 try:
@@ -145,13 +150,16 @@ class Keeper:
         """Called before a configured heli flies: does nothing if this firmware wrote its store."""
         before, mine = self.written_by, firmware_id(self.fw.elf)
         store, old = self._path('eeprom.bin'), self._path('eeprom.old')
-        if os.path.isfile(old):
-            shutil.copy(old, store)               # interrupted the last time
-            if before == mine:
-                os.remove(old)
+        if os.path.isfile(old):                   # interrupted the last time
+            if self._note('firmware.old') == before:
+                shutil.copy(old, store)
+            if before == mine or self._note('firmware.old') != before:
+                os.remove(old)                    # back with the old one, or the new one was complete
         if before == mine:
             return
         if os.path.isfile(store) and not os.path.isfile(old):
+            with open(self._path('firmware.old'), 'w') as f:
+                f.write((before or '') + '\n')
             shutil.copy(store, old + '.part')
             os.replace(old + '.part', old)
 
@@ -180,9 +188,16 @@ class Keeper:
         elif not wanted and untouched(there):
             print('New firmware: it cannot read the settings of %s. Back to the original ones.' % self.name)
             self.fw.set_up(self.fw.commands)
-            if os.path.isfile(old):
-                os.replace(old, self._path('eeprom.unread'))
-                print('  The firmware that wrote them still can: they are in %s' % self._path('eeprom.unread'))
+        if not wanted and os.path.isfile(old):
+            # the new one may have read some of it only, and nobody can tell
+            shutil.copy(old, self._path('eeprom.unread'))
+            if before and os.path.isfile(self._elf(before)):
+                shutil.copy(self._path('firmware'), self._path('firmware.unread'))
+            elif os.path.isfile(self._path('firmware.unread')):
+                os.remove(self._path('firmware.unread'))
+            print('New firmware: please check the settings of %s. The old ones could not be compared, they are kept in %s'
+                  % (self.name, self._path('eeprom.unread')))
         self.sign()
-        if os.path.isfile(old):
-            os.remove(old)
+        for name in ('eeprom.old', 'firmware.old'):
+            if os.path.isfile(self._path(name)):
+                os.remove(self._path(name))
