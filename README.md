@@ -44,6 +44,18 @@ if the user name has letters like umlauts: the compiler fails there). To fly aga
 version, start `quickstart.cmd` (Windows) or `./quickstart.sh` (Linux) there; to uninstall, delete
 the folder. In a checkout of this repository the same scripts set up that checkout.
 
+**If you installed it before 3 January 2027**, update with the one-line command above, once. The old
+`quickstart.cmd` and `quickstart.sh` replace the firmware before its settings can be read out, so
+what you changed on the helis could be lost.
+
+Every start looks for newer versions of the simulator, the firmware, PyPy and on Windows the
+compiler and MSYS2 (this one once a day). Without internet it starts what is there. What you
+changed on the helis stays: if a new firmware cannot read the stored settings, they are read with
+the old one and written into the new one, which takes some seconds once per heli. The console
+names settings that the new firmware does not have any more, and `work/<heli>/settings.txt` has
+all of them as they were. If they could not be read, the console says so, and the old store is kept
+as `work/<heli>/eeprom.unread`.
+
 Options go behind it, e.g. `quickstart.cmd --heli bo105_200` for those of `heli/fly.py`. Its own:
 
 | Windows | Linux | |

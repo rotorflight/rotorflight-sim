@@ -15,6 +15,35 @@ from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'heli'))
 import fly  # noqa: E402
 import gui_server  # noqa: E402
+import settings  # noqa: E402
+
+
+class CarriedOver(unittest.TestCase):
+    """What heli/settings.py makes of a CLI dump (with a firmware: settings_check.py)."""
+    DUMP = """# dump all\r
+batch start\r
+board_name SITL\r
+# master\r
+set acc_calibration = 0,0,0,1\r
+profile 0\r
+# profile 0\r
+set pitch_p_gain = 77\r
+profile 1\r
+set pitch_p_gain = 50\r
+profile 1\r
+save\r
+# """
+
+    def test_a_setting_counts_per_profile(self):
+        mine = settings.parse(self.DUMP)
+        self.assertEqual(mine[0], ('', 'set acc_calibration = 0,0,0,1'))
+        self.assertFalse(settings.untouched(mine))
+        self.assertEqual(settings.missing(mine, mine), [])
+        swapped = settings.parse(self.DUMP.replace('= 77', '= 1').replace('= 50', '= 77'))
+        self.assertEqual(settings.missing(mine, swapped), [('profile 0', 'set pitch_p_gain = 77'), ('profile 1', 'set pitch_p_gain = 50')])
+
+    def test_defaults_are_seen(self):
+        self.assertTrue(settings.untouched(settings.parse(self.DUMP.replace('0,0,0,1', '0,0,0,0'))))
 
 
 class Bodies(unittest.TestCase):

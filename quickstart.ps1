@@ -2,7 +2,7 @@
 #
 #   irm https://raw.githubusercontent.com/rotorflight/rotorflight-sim/master/quickstart.ps1 | iex
 #
-# Later, quickstart.cmd in the installed folder updates and starts it.
+# Later, quickstart.cmd in the installed folder updates everything and starts it. Every heli keeps its settings.
 #
 #   -Dir DIR        where to install (default: this checkout, or rotorflight-sim in the user's folder; C:\rotorflight-sim if
 #                   that one has letters like umlauts in its path)
@@ -56,6 +56,18 @@ if (-not (Test-Path "$msys\.complete")) {
     & "$msys\usr\bin\env.exe" $shell -c 'pacman -Sy --needed --noconfirm make git unzip curl'
     if ($LASTEXITCODE) { throw 'Could not install make and git into MSYS2' }
     New-Item -ItemType File "$msys\.complete" | Out-Null
+} elseif (-not $NoUpdate -and (Get-Item "$msys\.complete").LastWriteTime -lt (Get-Date).AddDays(-1)) {
+    # once a day, the check alone takes seconds. Twice: a new core ends all of MSYS2's programs, pacman too
+    Write-Host "`n== Updating MSYS2" -ForegroundColor Cyan
+    & "$msys\usr\bin\env.exe" $shell -c 'pacman -Sy'
+    $current = -not $LASTEXITCODE
+    if ($current) {
+        & "$msys\usr\bin\env.exe" $shell -c 'pacman -Suu --noconfirm'
+        & "$msys\usr\bin\env.exe" $shell -c 'pacman -Suu --noconfirm'
+        $current = -not $LASTEXITCODE
+    }
+    if (-not $current) { Write-Warning 'MSYS2 was not updated, using it as it is' }
+    else { (Get-Item "$msys\.complete").LastWriteTime = Get-Date }
 }
 
 $script = "$PSScriptRoot\quickstart.sh"
