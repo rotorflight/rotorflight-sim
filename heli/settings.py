@@ -188,6 +188,11 @@ class Keeper:
         elif not wanted and untouched(there):
             print('New firmware: it cannot read the settings of %s. Back to the original ones.' % self.name)
             self.fw.set_up(self.fw.commands)
+        if not wanted:
+            # what fly.py has set up for the radio and the GPS may be gone, too: once more
+            for name in ('radio', 'gps'):
+                if os.path.isfile(self._path(name)):
+                    os.remove(self._path(name))
         if not wanted and os.path.isfile(old):
             # the new one may have read some of it only, and nobody can tell
             shutil.copy(old, self._path('eeprom.unread'))

@@ -104,10 +104,12 @@ class Boot(unittest.TestCase):
 class GpsSetup(unittest.TestCase):
     """How the firmware gets the position, over several firmwares in one folder."""
 
-    def setup(self, fw, finds):
-        """-> the CLI sessions it took; finds: what the probe of this firmware says"""
+    def setup(self, fw, finds, changed=False, ends=False):
+        """-> the CLI sessions it took; finds: what the probe of this firmware says; changed: the pilot
+        has other settings; ends: and the firmware does not run with them"""
         sessions = []
         fw._cli, fw._start, fw._end = sessions.append, lambda *_: None, lambda: None
+        fw._gps_changed, fw._ended_itself = lambda: changed, lambda: ends
         with mock.patch.object(fly.gnss, 'provider_for', lambda port: finds):
             if not fw.gps_configured:
                 fw._configure_gps()
@@ -125,6 +127,17 @@ class GpsSetup(unittest.TestCase):
             for elf, finds, sessions in ((new, 'UBLOX', [uart]), (new, 'UBLOX', []), (old, 'MSP', [uart, msp]), (old, 'MSP', []),
                                          (new, 'UBLOX', [uart])):
                 self.assertEqual(self.setup(fly.Firmware(elf, d, []), finds), sessions)
+
+    def test_what_the_pilot_changed_stays(self):
+        uart = fly.gnss.firmware_commands()
+        with tempfile.TemporaryDirectory() as d:
+            one, two, three = (os.path.join(d, name) for name in ('1.elf', '2.elf', '3.elf'))
+            for name in (one, two, three):
+                open(name, 'w').close()
+            self.assertEqual(self.setup(fly.Firmware(one, d, []), 'UBLOX'), [uart])
+            self.assertEqual(self.setup(fly.Firmware(two, d, []), 'UBLOX', changed=True), [])
+            # not if the firmware ends with it: the simulator would not start any more
+            self.assertEqual(self.setup(fly.Firmware(three, d, []), 'UBLOX', changed=True, ends=True), [uart])
 
 
 class Settings(unittest.TestCase):
